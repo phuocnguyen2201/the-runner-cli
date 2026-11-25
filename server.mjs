@@ -4,7 +4,7 @@
 
 import { createServer } from 'node:http';
 import { spawn, execFileSync } from 'node:child_process';
-import { readFileSync, writeFileSync, readdirSync, existsSync, statSync, openSync, readSync, closeSync, mkdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, readdirSync, existsSync, statSync, openSync, readSync, closeSync, mkdirSync, rmSync } from 'node:fs';
 import { join, basename, isAbsolute, resolve } from 'node:path';
 import {
   ROOT, RUN_ID_RE, loadConfig, newRunId, runDir, readJson, updateStatus, isAlive,
@@ -152,6 +152,7 @@ const server = createServer(async (req, res) => {
       if (!existsSync(dir) || !canSee(user, runStatus(m[1]), adminName())) return json(res, 404, { error: 'run not found' });
       if (req.method === 'GET' && !m[2]) return json(res, 200, runDetail(m[1], dir));
       if (req.method === 'POST' && m[2]) return cancelRun(res, dir);
+      if (req.method === 'DELETE' && !m[2]) return deleteRun(res, dir);
     }
 
     json(res, 404, { error: 'not found' });
@@ -506,6 +507,14 @@ function cancelRun(res, dir) {
   }
   process.kill(status.pid, 'SIGTERM'); // run-job stops claude's process group and records "cancelled"
   json(res, 202, { ok: true });
+}
+
+// Removes the run's folder from history; an active run must be cancelled first.
+function deleteRun(res, dir) {
+  const status = checkStale(dir, readJson(join(dir, 'status.json'), {}));
+  if (ACTIVE.includes(status.state)) return json(res, 409, { error: 'run is still active — cancel it first' });
+  rmSync(dir, { recursive: true, force: true });
+  json(res, 200, { ok: true });
 }
 
 // ── data ───────────────────────────────────────────────────────────────────

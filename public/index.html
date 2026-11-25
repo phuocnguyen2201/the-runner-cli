@@ -80,6 +80,9 @@
   .run .req { font-weight: 600; overflow-wrap: anywhere; }
   .run .when { font-size: 13px; color: var(--muted); text-align: right; white-space: nowrap; }
   .run .src { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; font-size: 13px; }
+  .runs li { position: relative; }
+  .runs li .run { padding-right: 44px; }
+  .runs li button.dots { position: absolute; top: 8px; right: 4px; }
   .tag { background: var(--surface-2); border-radius: 6px; padding: 1px 8px; }
   .tag.err { color: var(--err); } .tag.skip { color: var(--muted); }
   pre.log {
@@ -898,7 +901,7 @@ async function refreshList(historyPage = false) {
         ${r.durationSec != null ? `<span class="tag">${esc(fmtDuration(r.durationSec))}</span>` : ''}
         ${sourceTags(r.sources)}
       </span>
-    </a></li>`).join('') : '<li class="empty">No runs yet.</li>';
+    </a>${['queued', 'running'].includes(r.state) ? '' : `<button type="button" class="dots" data-run="${esc(r.id)}" aria-haspopup="menu" aria-expanded="${menuState.owner === `run:${r.id}`}" title="More" aria-label="More options">⋯</button>`}</li>`).join('') : '<li class="empty">No runs yet.</li>';
 
   $('live').hidden = historyPage || !active;
   if (!$('live').hidden) {
@@ -915,6 +918,24 @@ async function refreshList(historyPage = false) {
 }
 
 $('runs-more').addEventListener('click', () => { runsShown += 10; route(); });
+
+$('runs').addEventListener('click', (e) => {
+  const btn = e.target.closest('button.dots[data-run]');
+  if (!btn) return;
+  e.preventDefault();
+  const id = btn.dataset.run;
+  const label = btn.previousElementSibling?.querySelector('.req')?.textContent || id;
+  openMenu(btn, `run:${id}`, [{ cmd: 'delete', label: 'Delete from history' }], async (cmd) => {
+    if (cmd !== 'delete') return;
+    if (!confirm(`Delete “${label}” from history?\nIts log, result and found items are removed for good (items only found in this run leave the tracker).`)) return;
+    try {
+      await api(`/api/runs/${id}`, { method: 'DELETE' });
+      route();
+    } catch (err) {
+      alert(err.message);
+    }
+  });
+});
 
 $('form').addEventListener('submit', async (e) => {
   e.preventDefault();
