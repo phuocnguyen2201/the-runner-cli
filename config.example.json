@@ -25,6 +25,7 @@
   "envFile": null,
   "runsDir": "./runs",
   "usersDir": "./users",
+  "browsersDir": "./browsers",
   "userTemplateDir": "/home/pi/runner-template",
   "signup": true,
   "mail": {

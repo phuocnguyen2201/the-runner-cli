@@ -3,6 +3,7 @@ config.json
 .env.*
 runs/*
 users/
+browsers/
 !runs/.gitkeep
 node_modules/
 .DS_Store

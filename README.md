@@ -14,6 +14,7 @@ It has no npm dependencies: plain Node ≥ 20 and one HTML page.
 
 ```
 server.mjs            web server + JSON API
+lib/browsers.mjs      browser profiles → Playwright MCP config per run
 bin/run-job.mjs       runs one job: claude -p → runs/<id>/ → email
 lib/config.mjs        shared config / run-folder helpers
 public/index.html     the UI
@@ -106,6 +107,8 @@ printf "Subject: test\n\nhi" | msmtp you@gmail.com
 | `envFile` | Optional `KEY=VALUE` file loaded before running Claude, e.g. `CLAUDE_CODE_OAUTH_TOKEN`. |
 | `runsDir` | Where run history is stored. Default `./runs`. |
 | `usersDir` | Where accounts, sessions and each user's project copy are stored. Default `./users`. |
+| `browsersDir` | Browser profiles (`browsers.json`) and their saved cookies. Default `./browsers`. See [Browsers](#browsers). |
+| `browsers.mcpServer` | Name of the Playwright server in `mcpConfig` when it can't be found by its `@playwright/mcp` package. |
 | `userTemplateDir` | Folder copied to `users/<name>/project/` when a user is added. See [Accounts](#accounts). |
 | `mail` | `{ "from", "command" }`, plus `"to"`, which becomes the admin's email when the admin is created. The command reads a full message on stdin (`msmtp -t`). Each run is emailed to the owner's address from their Account page. Set it to `null` to disable email. Cancelled runs are not emailed. |
 | `presets` | Starting request chips. After the first edit in the UI they live in `runs/presets.json` (the admin's) or `users/<name>/presets.json`. See [Presets](#presets). |
@@ -116,6 +119,17 @@ printf "Subject: test\n\nhi" | msmtp you@gmail.com
 | `pasteAction` | Optional second button on the New job card for long pasted text, e.g. a job description. See [Pasted text](#pasted-text). |
 
 Relative paths are resolved from the repo folder. Set `RUNNER_CONFIG=/path/to/config.json` to use a different config file.
+
+## Browsers
+
+The admin's **Browsers** tab controls which real browser the Playwright MCP server starts for a job, so sites see an ordinary user instead of a headless bot. Profiles are shared by every user. The default (★) is used unless a job picks another one on the New job card. Cron and item-action jobs use the default.
+
+- **Real versions only.** A profile points at an installed browser binary. The user agent is built from that binary's real version, with only "Headless" removed, so it agrees with the `sec-ch-ua` Client Hints, the JS engine and the TLS fingerprint. A custom UA is allowed, but you get a warning when it claims another OS or version.
+- **Upgrade or downgrade** by installing another build next to the current one and pointing the profile at it. Each Playwright release ships one browser version, e.g. `npx playwright@1.50 install chromium`. Then press **Rescan**. On a Raspberry Pi (arm64) there are no Google Chrome or Edge builds: use Playwright's Chromium/Firefox or `sudo apt install chromium`. Firefox only works with the Playwright version that installed it.
+- **Looks like one person:** a locale and timezone that match the server's IP, a common screen size with a realistic viewport, cookies and history kept between runs (`browsersDir/<id>/profile/`), and `navigator.webdriver` hidden.
+- **Test** starts the profile through your own `mcpConfig` server. It opens a local page and shows what a website sees: request headers in order, the user agent, Client Hints, webdriver, timezone and screen, each checked against the profile.
+
+For each run, the runner writes `runs/<id>/playwright.json` (the `@playwright/mcp --config` file) and `runs/<id>/mcp.json`, a copy of `mcpConfig` whose Playwright server gets `--config` instead of flags like `--headless`, `--browser` or `--user-agent`. The run page shows which browser was used. Without profiles, or without a Playwright server in `mcpConfig`, jobs run exactly as before.
 
 ## Accounts
 

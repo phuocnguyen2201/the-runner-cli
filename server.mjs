@@ -20,6 +20,10 @@ import {
 } from './lib/users.mjs';
 import { readPresets, changePresets } from './lib/presets.mjs';
 import { readApplications, readScanHistory, readReport, pairKey, APPLIED_STATES } from './lib/career.mjs';
+import {
+  readBrowsers, saveProfile, deleteProfile, setDefaultProfile, changeBrowsers, detectBrowsers, checkProfile,
+  normalizeProfile, resolveUserAgent, browserInfo, mcpStatus, testProfile, LOCATIONS, SCREENS, hostTimezone,
+} from './lib/browsers.mjs';
 
 const cfg = loadConfig();
 const host = resolveHost(cfg.host);
@@ -87,6 +91,7 @@ const server = createServer(async (req, res) => {
         trackerLabel: cfg.tracker?.label || 'Tracker',
         itemActions: publicActions(cfg),
         pasteAction: cfg.pasteAction ? { label: cfg.pasteAction.label || 'Evaluate pasted text' } : null,
+        browsers: browserChoices(),
       });
     }
     if (req.method === 'GET' && path === '/api/files') {
@@ -131,6 +136,10 @@ const server = createServer(async (req, res) => {
         : { type: req.method === 'PUT' ? 'update' : 'delete', index, expect: body.expect, preset: body };
       if ((op.type === 'insert') !== (index == null)) return json(res, 404, { error: 'not found' });
       return json(res, 200, { presets: changePresets(ucfg, op) });
+    }
+    if (path.startsWith('/api/browsers')) {
+      if (!user.admin) return json(res, 403, { error: 'only the admin manages browser profiles' });
+      return await browsersApi(req, res, path, url);
     }
     if (req.method === 'POST' && path === '/api/runs') {
       return await startRun(req, res, user);
@@ -210,7 +219,7 @@ async function startRun(req, res, user) {
   if (!request) return json(res, 400, { error: 'request is required' });
   if (request.length > MAX_REQUEST) return json(res, 400, { error: `request is longer than ${MAX_REQUEST} characters` });
 
-  json(res, 202, { id: spawnJob(user.name, request, 'web', { queue: true }) });
+  json(res, 202, { id: spawnJob(user.name, request, 'web', { queue: true, browserId: chosenBrowser(body.browserId) }) });
 }
 
 // Pasted text (e.g. a job description) goes to runs/<id>/input.md and runs with pasteAction.promptFile.
@@ -226,7 +235,79 @@ async function startPasteRun(req, res, user) {
   if (text.length > MAX_PASTE) return json(res, 400, { error: `text is longer than ${MAX_PASTE} characters` });
 
   const request = String(pa.request || pa.label || 'Evaluate the pasted text').slice(0, MAX_REQUEST);
-  json(res, 202, { id: spawnJob(user.name, request, 'paste', { queue: true, promptFile: pa.promptFile || null }, text) });
+  json(res, 202, { id: spawnJob(user.name, request, 'paste', { queue: true, promptFile: pa.promptFile || null, browserId: chosenBrowser(body.browserId) }, text) });
+}
+
+// ── browser profiles (admin only; shared by every user's jobs) ────────────
+
+// For the New job picker: enabled profiles and which one is the default.
+function browserChoices() {
+  const s = readBrowsers(cfg);
+  return { defaultId: s.defaultId, list: s.profiles.filter((p) => p.enabled).map((p) => ({ id: p.id, label: p.label })) };
+}
+
+// A browserId from the page must name an enabled profile; empty means "the default".
+function chosenBrowser(id) {
+  if (id == null || id === '') return null;
+  if (!readBrowsers(cfg).profiles.some((p) => p.id === id && p.enabled)) throw Object.assign(new Error('unknown browser profile'), { status: 400 });
+  return String(id);
+}
+
+function browserView(p) {
+  const info = browserInfo(p.executablePath);
+  return { ...p, installedVersion: info?.version ?? null, resolvedUserAgent: resolveUserAgent(p, info || undefined), warnings: checkProfile(p, { info }) };
+}
+
+function browsersPayload(store = readBrowsers(cfg), fresh = false) {
+  return {
+    rev: store.rev,
+    defaultId: store.defaultId,
+    profiles: store.profiles.map(browserView),
+    detected: detectBrowsers({ fresh }),
+    locations: LOCATIONS,
+    screens: SCREENS,
+    host: { platform: process.platform, arch: process.arch, timezone: hostTimezone() },
+    mcp: mcpStatus(cfg),
+  };
+}
+
+async function browsersApi(req, res, path, url) {
+  if (req.method === 'GET' && path === '/api/browsers') {
+    return json(res, 200, browsersPayload(undefined, url.searchParams.get('rescan') === '1'));
+  }
+  if (req.method !== 'POST') return json(res, 404, { error: 'not found' });
+  const body = await readBody(req, 64 * 1024);
+  const rev = Number.isInteger(body.rev) ? body.rev : null;
+  if (path === '/api/browsers') {
+    const { store, profile } = saveProfile(cfg, rev, body.profile || {});
+    return json(res, 200, { ...browsersPayload(store), saved: profile.id });
+  }
+  // Unsaved form values -> resolved user agent + warnings, so the dialog can show them live.
+  if (path === '/api/browsers/preview') {
+    const p = normalizeProfile({ ...(body.profile || {}), id: body.profile?.id || 'preview' });
+    const view = browserView(p);
+    return json(res, 200, { userAgent: view.resolvedUserAgent, version: view.installedVersion, product: p.product, warnings: view.warnings });
+  }
+  if (path === '/api/browsers/default') return json(res, 200, browsersPayload(setDefaultProfile(cfg, rev, body.id ?? null)));
+  if (path === '/api/browsers/delete') return json(res, 200, browsersPayload(deleteProfile(cfg, rev, String(body.id ?? ''), Boolean(body.removeData))));
+  if (path === '/api/browsers/test') {
+    const profile = readBrowsers(cfg).profiles.find((p) => p.id === body.id);
+    if (!profile) return json(res, 404, { error: 'browser profile not found' });
+    let result;
+    try {
+      result = await testProfile(cfg, profile);
+    } catch (err) {
+      if (err.status) throw err;
+      result = { at: new Date().toISOString(), ok: false, error: err.message, checks: [] };
+    }
+    const summary = { at: result.at, ok: result.ok, failed: result.checks.filter((c) => !c.ok).map((c) => c.label), error: result.error ?? null };
+    changeBrowsers(cfg, null, (s) => {
+      const p = s.profiles.find((x) => x.id === profile.id);
+      if (p) p.lastTest = summary;
+    });
+    return json(res, 200, result);
+  }
+  json(res, 404, { error: 'not found' });
 }
 
 // Detached + argv array: survives the browser and server going away, no shell parsing of the request.

@@ -5,7 +5,8 @@
 //   user: account whose project, files and email the job uses (default: the admin).
 //
 // Optional env RUNNER_JOB_OPTS (JSON, set by the server for item actions):
-//   { "promptFile": "path", "queue": true, "action": "evaluate", "itemKey": "..." }
+//   { "promptFile": "path", "queue": true, "action": "evaluate", "itemKey": "...", "browserId": "..." }
+//   browserId: browser profile for the Playwright MCP server (default: the default profile).
 //   queue: wait for the running job to finish instead of exiting as "busy".
 //
 // Files written to runs/<id>/:
@@ -15,6 +16,7 @@
 //   events.jsonl  raw stream-json events from claude
 //   result.md     final result (written by Claude, per the runner contract)
 //   meta.json     optional sources/keywords summary (written by Claude)
+//   playwright.json, mcp.json  browser profile settings for this run (when a profile applies)
 
 import { spawn } from 'node:child_process';
 import { readFileSync, writeFileSync, existsSync, mkdirSync, createWriteStream } from 'node:fs';
@@ -28,6 +30,7 @@ import { readdirSync } from 'node:fs';
 import { markdownToHtml, emailDocument } from '../lib/markdown.mjs';
 import { findUser, adminUser, userCfg } from '../lib/users.mjs';
 import { readPresets } from '../lib/presets.mjs';
+import { prepareRunBrowser } from '../lib/browsers.mjs';
 
 const [, , idArg = 'auto', requestArg = '', trigger = 'cli', userArg = ''] = process.argv;
 
@@ -104,7 +107,19 @@ const args = [
   '--output-format', 'stream-json', '--verbose',
   '--allowedTools', cfg.allowedTools,
 ];
-if (cfg.mcpConfig) args.push('--mcp-config', cfg.mcpConfig);
+let mcpConfig = cfg.mcpConfig;
+try {
+  const browser = prepareRunBrowser(baseCfg, opts.browserId ?? null, dir); // profiles are shared by all users
+  for (const n of browser.notes) logLine(n);
+  if (browser.mcpPath) {
+    mcpConfig = browser.mcpPath;
+    updateStatus(dir, { browser: browser.browser });
+    logLine(`Browser: ${browser.browser.label} (${browser.browser.product} ${browser.browser.version})`);
+  }
+} catch (err) {
+  logLine(`Browser profile not applied: ${err.message}`);
+}
+if (mcpConfig) args.push('--mcp-config', mcpConfig);
 if (cfg.model) args.push('--model', cfg.model);
 
 // Own process group so cancel/timeout also stops MCP servers and browsers it started.

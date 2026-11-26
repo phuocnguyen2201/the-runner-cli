@@ -252,6 +252,27 @@
   dialog .hint { font-size: 12px; color: var(--muted); margin-top: 4px; }
   table.tracker tr.closed td:not(.t-out):not(.t-menu) { opacity: .55; }
   mark { background: color-mix(in srgb, var(--accent) 25%, transparent); color: inherit; border-radius: 2px; }
+  #browser-pick { max-width: 220px; }
+  .br-sub { color: var(--muted); font-size: 12px; margin-top: 2px; overflow-wrap: anywhere; }
+  .br-ua { font: 12px/1.45 var(--mono); color: var(--muted); overflow-wrap: anywhere; }
+  .star { color: var(--accent); font-weight: 700; }
+  ul.warns { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 4px; font-size: 13px; }
+  ul.warns li.warn { color: var(--warn); } ul.warns li.warn::before { content: '⚠ '; }
+  ul.warns li.info { color: var(--muted); } ul.warns li.info::before { content: 'ℹ '; }
+  ul.checks { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 4px; font-size: 14px; }
+  ul.checks li.ok::before { content: '✓ '; color: var(--ok); font-weight: 700; }
+  ul.checks li.bad { color: var(--err); } ul.checks li.bad::before { content: '✗ '; font-weight: 700; }
+  ul.checks small { color: var(--muted); font: 12px var(--mono); margin-left: 6px; overflow-wrap: anywhere; }
+  #browser-dialog { width: min(640px, calc(100vw - 32px)); }
+  #browser-dialog select, #browser-dialog input[type=number] { width: 100%; font: inherit; padding: 7px 8px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); color: var(--text); }
+  #browser-dialog textarea { min-height: 64px; font: 12px/1.45 var(--mono); }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
+  .grid3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 0 12px; }
+  @media (max-width: 520px) { .grid2, .grid3 { grid-template-columns: 1fr; } }
+  dialog label.check { display: flex; gap: 8px; align-items: flex-start; color: var(--text); font-size: 14px; }
+  dialog label.check input { margin-top: 3px; }
+  dialog label.check small { display: block; color: var(--muted); font-size: 12px; }
+  #test-dialog { width: min(760px, calc(100vw - 32px)); }
   @media (max-width: 600px) {
     dialog.big { width: 100vw; height: 100vh; max-width: 100vw; max-height: 100vh; border-radius: 0; margin: 0; }
   }
@@ -267,6 +288,7 @@
     <nav class="tabs" id="tabs">
       <a href="#" id="tab-runs" class="on">Runs</a>
       <a href="#/tracker" id="tab-tracker">Tracker</a>
+      <a href="#/browsers" id="tab-browsers" hidden>Browsers</a>
     </nav>
   </header>
 
@@ -279,6 +301,7 @@
         <div class="row" id="presets"></div>
         <div class="row">
           <span class="muted" id="hint"></span>
+          <select id="browser-pick" title="Browser used by this job" hidden></select>
           <button class="ghost" id="paste-eval" type="button" style="margin-left:auto" hidden></button>
           <button class="primary" id="start" type="submit">Start</button>
         </div>
@@ -369,6 +392,27 @@
         <span class="muted" id="pg-info" style="font-size:14px"></span>
         <button class="ghost" type="button" id="pg-next">Next ›</button>
       </div>
+    </div>
+  </section>
+  <section id="browsers-view" hidden>
+    <div class="card">
+      <div class="card-head">
+        <h2>Browser profiles</h2>
+        <button class="primary" id="br-add" type="button">Add browser</button>
+      </div>
+      <p class="muted" style="margin:0 0 10px;font-size:14px">Each job's Playwright browser uses the default profile (★) unless the job picks another one. The user agent comes from the version that is really installed, so it matches the Client Hints and the engine. To upgrade or downgrade, install another build and point the profile at it.</p>
+      <div class="note warn" id="br-mcp" hidden></div>
+      <div class="note err" id="br-error" hidden></div>
+      <div class="table-wrap"><table class="tracker" id="br-table"></table></div>
+      <div class="empty" id="br-empty" hidden>No profiles yet. Jobs use the Playwright MCP defaults (a headless browser that says “HeadlessChrome”).</div>
+    </div>
+    <div class="card">
+      <div class="card-head">
+        <h2>Installed on the server</h2>
+        <button type="button" class="ghost refresh" id="br-rescan"><span class="ic" aria-hidden="true">↻</span> Rescan</button>
+      </div>
+      <div class="table-wrap"><table class="sources" id="br-detected"></table></div>
+      <p class="muted" style="margin:10px 0 0;font-size:13px" id="br-install-hint"></p>
     </div>
   </section>
   <section id="rules-view" hidden>
@@ -529,6 +573,52 @@
   </form>
 </dialog>
 
+<dialog id="browser-dialog">
+  <form method="dialog" id="browser-form">
+    <div class="dlg-head"><h3 id="bf-title">Browser profile</h3><button class="x" value="cancel" aria-label="Close" formnovalidate>×</button></div>
+    <div class="dlg-body">
+      <label for="bf-exe">Installed browser</label>
+      <select id="bf-exe" required></select>
+      <div class="grid2">
+        <div><label for="bf-location">Location</label><select id="bf-location"></select></div>
+        <div><label for="bf-screen">Screen</label><select id="bf-screen"></select></div>
+      </div>
+      <div class="row" style="margin-top:8px"><button class="ghost" type="button" id="bf-generate" title="Pick a common screen and the location's locale and timezone">🎲 Generate realistic settings</button></div>
+      <label for="bf-label">Name</label>
+      <input type="text" id="bf-label" maxlength="60" required placeholder="e.g. Chromium · Helsinki">
+      <div class="grid2">
+        <div><label for="bf-locale">Locale</label><input type="text" id="bf-locale" required placeholder="en-US"></div>
+        <div><label for="bf-tz">Timezone</label><input type="text" id="bf-tz" required placeholder="Europe/Helsinki"></div>
+      </div>
+      <div class="grid3">
+        <div><label for="bf-vw">Viewport width</label><input type="number" id="bf-vw" min="320" max="7680" required></div>
+        <div><label for="bf-vh">Viewport height</label><input type="number" id="bf-vh" min="240" max="4320" required></div>
+        <div><label for="bf-dsf">Pixel ratio</label><input type="number" id="bf-dsf" min="1" max="4" step="0.25" required></div>
+      </div>
+      <input type="hidden" id="bf-sw"><input type="hidden" id="bf-sh">
+      <label for="bf-ua-mode">User agent</label>
+      <select id="bf-ua-mode"><option value="auto">Automatic: the real version, without “Headless” (recommended)</option><option value="custom">Custom string</option></select>
+      <textarea id="bf-ua" maxlength="400" hidden placeholder="Mozilla/5.0 (X11; Linux x86_64) …"></textarea>
+      <div class="br-ua" id="bf-ua-preview" style="margin-top:6px"></div>
+      <label class="check"><input type="checkbox" id="bf-persistent" checked><span>Keep cookies and history between runs<small>Sites see a returning visitor instead of a brand-new one every time.</small></span></label>
+      <label class="check"><input type="checkbox" id="bf-webdriver" checked><span>Hide the automation flag<small>Turns off navigator.webdriver and the “controlled by automated software” switch.</small></span></label>
+      <label class="check"><input type="checkbox" id="bf-headless" checked><span>Headless<small>Untick only if the server has a display (or runs under xvfb-run).</small></span></label>
+      <label class="check"><input type="checkbox" id="bf-enabled" checked><span>Enabled</span></label>
+      <ul class="warns" id="bf-warns"></ul>
+      <div class="error" id="bf-error"></div>
+    </div>
+    <div class="dlg-foot">
+      <button class="ghost" value="cancel" formnovalidate>Cancel</button>
+      <button class="primary" style="margin:0" value="save" id="bf-save">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="test-dialog">
+  <div class="dlg-head"><h3 id="test-title">Browser test</h3><button class="x" type="button" onclick="this.closest('dialog').close()" aria-label="Close">×</button></div>
+  <div class="dlg-body" id="test-body"></div>
+</dialog>
+
 <dialog id="info-dialog">
   <div class="dlg-head"><h3 id="info-title"></h3><button class="x" onclick="this.closest('dialog').close()" aria-label="Close">×</button></div>
   <div class="dlg-body" id="info-body"></div>
@@ -572,7 +662,7 @@ let needLogin = false;
 function showLogin() {
   needLogin = true;
   clearTimeout(timer);
-  for (const id of ['list-view', 'detail-view', 'rules-view', 'tracker-view', 'account-view']) $(id).hidden = true;
+  for (const id of ['list-view', 'detail-view', 'rules-view', 'tracker-view', 'account-view', 'browsers-view']) $(id).hidden = true;
   $('tabs').hidden = true;
   $('login-view').hidden = false;
   $('login-name').focus();
@@ -698,6 +788,9 @@ async function loadConfig() {
     $('tabs').appendChild(a);
   }
   setupTracker();
+  $('tab-browsers').hidden = !cfg.user?.admin;
+  $('tabs').appendChild($('tab-browsers')); // after the file groups
+  renderBrowserPick();
   const acc = document.createElement('a');
   acc.href = '#/account';
   acc.id = 'tab-account';
@@ -950,7 +1043,7 @@ $('form').addEventListener('submit', async (e) => {
   }
   $('start').disabled = true;
   try {
-    await api('/api/runs', { method: 'POST', body: JSON.stringify({ request }) });
+    await api('/api/runs', { method: 'POST', body: JSON.stringify({ request, browserId: $('browser-pick').value || null }) });
     $('request').value = '';
     setTimeout(route, 800);
   } catch (err) {
@@ -965,7 +1058,7 @@ $('paste-eval').addEventListener('click', async () => {
   if (!text) { $('form-error').textContent = 'Paste the text to evaluate first.'; $('request').focus(); return; }
   $('paste-eval').disabled = true;
   try {
-    await api('/api/runs/paste', { method: 'POST', body: JSON.stringify({ text }) });
+    await api('/api/runs/paste', { method: 'POST', body: JSON.stringify({ text, browserId: $('browser-pick').value || null }) });
     $('request').value = '';
     setTimeout(route, 800);
   } catch (err) {
@@ -1002,6 +1095,7 @@ async function refreshDetail(id) {
     ['Finished', fmtDate(r.finishedAt)],
     ['Duration', fmtDuration(r.durationSec)],
     ['Trigger', r.trigger],
+    ['Browser', r.browser ? `${r.browser.label} (${[r.browser.product, r.browser.version].filter(Boolean).join(' ')})` : ''],
     ['Summary', r.meta?.summary],
     ['Turns', r.turns],
     ['Cost', r.costUsd != null ? `$${Number(r.costUsd).toFixed(2)}` : ''],
@@ -1753,11 +1847,358 @@ $('refresh').addEventListener('click', async () => {
   }
 });
 
+// ── browser profiles (admin) ───────────────────────────────────────────────
+
+let br = null; // last /api/browsers payload
+const brEdit = { id: null, exes: [], autoLabel: '' };
+let brPreviewSeq = 0;
+let brPreviewTimer = null;
+
+// New job card: which browser profile the job uses ("" = the default profile).
+function renderBrowserPick(choices = appCfg.browsers) {
+  const sel = $('browser-pick');
+  const list = choices?.list || [];
+  const prev = sel.value;
+  const def = list.find((b) => b.id === choices?.defaultId);
+  sel.innerHTML = `<option value="">🌐 ${esc(def ? def.label : 'Playwright default')}</option>`
+    + list.filter((b) => b.id !== def?.id).map((b) => `<option value="${esc(b.id)}">🌐 ${esc(b.label)}</option>`).join('');
+  sel.value = [...sel.options].some((o) => o.value === prev) ? prev : '';
+  sel.hidden = !list.length;
+}
+
+function applyBrowsers(data) {
+  br = data;
+  appCfg.browsers = { defaultId: data.defaultId, list: data.profiles.filter((p) => p.enabled).map((p) => ({ id: p.id, label: p.label })) };
+  renderBrowserPick();
+  renderBrowsers();
+}
+
+async function showBrowsers(rescan = false) {
+  $('br-error').hidden = true;
+  applyBrowsers(await api(`/api/browsers${rescan ? '?rescan=1' : ''}`));
+}
+
+const brVersion = (p) => [p.product, p.installedVersion || p.version].filter(Boolean).join(' ') || 'not found';
+const fmtScreen = (s) => (s ? `${s.width}×${s.height}` : '');
+
+function testCell(t) {
+  if (!t) return '<span class="muted">not tested</span>';
+  const label = t.error ? 'error' : t.ok ? 'passed' : `${t.failed.length} failed`;
+  const title = t.error || t.failed.join('\n');
+  return `<span class="badge s-${t.ok ? 'done' : 'failed'}" title="${esc(title)}">${esc(label)}</span><div class="br-sub">${esc(fmtDate(t.at))}</div>`;
+}
+
+function renderBrowsers() {
+  const d = br;
+  $('br-mcp').hidden = d.mcp.ok;
+  $('br-mcp').textContent = d.mcp.ok ? '' : `Profiles are not applied to jobs yet: ${d.mcp.error}. Set "mcpConfig" in config.json to a file with a @playwright/mcp server.`;
+  $('br-empty').hidden = d.profiles.length > 0;
+  $('br-table').hidden = !d.profiles.length;
+  $('br-table').innerHTML = !d.profiles.length ? '' : '<tr><th></th><th>Profile</th><th>Browser</th><th>Locale · timezone</th><th>Screen</th><th>Last test</th><th></th></tr>'
+    + d.profiles.map((p) => {
+      const warns = p.warnings.filter((w) => w.level === 'warn');
+      return `<tr class="${p.enabled ? '' : 'closed'}">
+        <td class="nowrap">${p.id === d.defaultId ? '<span class="star" title="Default for every job">★</span>' : ''}</td>
+        <td class="t-title"><strong>${esc(p.label)}</strong>${p.enabled ? '' : ' <span class="tag">disabled</span>'}
+          <div class="br-ua" title="User agent sent by this profile">${esc(p.resolvedUserAgent || '(the browser’s own user agent)')}</div>
+          ${warns.length ? `<ul class="warns">${warns.map((w) => `<li class="warn">${esc(w.text)}</li>`).join('')}</ul>` : ''}</td>
+        <td class="nowrap">${esc(brVersion(p))}<div class="br-sub">${esc(p.engine)}${p.persistent ? ' · keeps cookies' : ''}${p.headless ? '' : ' · headed'}</div></td>
+        <td class="nowrap">${esc(p.locale)}<div class="br-sub">${esc(p.timezoneId)}</div></td>
+        <td class="nowrap">${esc(fmtScreen(p.screen))}<div class="br-sub">view ${esc(fmtScreen(p.viewport))}</div></td>
+        <td class="nowrap">${testCell(p.lastTest)}</td>
+        <td class="t-menu"><button class="act" type="button" data-test="${esc(p.id)}">Test</button> <button type="button" class="dots" data-br="${esc(p.id)}" aria-haspopup="menu" aria-expanded="false" title="More" aria-label="More options">⋯</button></td>
+      </tr>`;
+    }).join('');
+
+  const used = new Set(d.profiles.map((p) => p.executablePath));
+  $('br-detected').innerHTML = d.detected.length
+    ? '<tr><th>Browser</th><th>Version</th><th>Source</th><th>Path</th><th></th></tr>' + d.detected.map((b, i) => `<tr>
+        <td>${esc(b.product)}</td><td class="nowrap">${esc(b.version)}</td>
+        <td class="nowrap">${esc(b.source === 'playwright' ? `Playwright ${b.build}` : 'system')}</td>
+        <td class="br-ua">${esc(b.path)}</td>
+        <td class="nowrap"><button class="ghost" type="button" data-use="${i}">${used.has(b.path) ? 'Add another' : 'Use'}</button></td></tr>`).join('')
+    : '<tr><td class="muted">No browser that Playwright can drive was found on the server.</td></tr>';
+  const arm = d.host.platform === 'linux' && d.host.arch === 'arm64';
+  $('br-install-hint').innerHTML = `Server: ${esc(d.host.platform)}/${esc(d.host.arch)}, timezone ${esc(d.host.timezone)}. `
+    + (arm ? 'Google Chrome and Edge have no arm64 Linux builds. Use Playwright’s builds (<code>npx playwright install chromium firefox</code>) or Debian’s (<code>sudo apt install chromium</code>). ' : 'Install builds with <code>npx playwright install chromium firefox</code>. ')
+    + 'For another version, run <code>npx playwright@1.xx install chromium</code>: each Playwright release ships one browser version. Builds sit side by side. Press Rescan, then point a profile at the one you want.';
+}
+
+$('br-rescan').addEventListener('click', async () => {
+  const b = $('br-rescan');
+  b.disabled = true;
+  b.classList.add('spin');
+  try { await showBrowsers(true); } catch (err) { alert(err.message); } finally { b.disabled = false; b.classList.remove('spin'); }
+});
+$('br-add').addEventListener('click', () => openBrowserDialog(null));
+$('br-detected').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-use]');
+  if (b) openBrowserDialog(null, br.detected[Number(b.dataset.use)]);
+});
+$('br-table').addEventListener('click', (e) => {
+  const t = e.target.closest('button[data-test]');
+  if (t) { runBrowserTest(t.dataset.test, t); return; }
+  const btn = e.target.closest('button.dots[data-br]');
+  if (!btn) return;
+  const p = br.profiles.find((x) => x.id === btn.dataset.br);
+  if (!p) return;
+  openMenu(btn, `br:${p.id}`, [
+    { cmd: 'edit', label: 'Edit' },
+    { cmd: 'dup', label: 'Duplicate' },
+    ...(p.enabled && p.id !== br.defaultId ? [{ cmd: 'default', label: 'Make default' }] : []),
+    ...(p.id === br.defaultId ? [{ cmd: 'nodefault', label: 'Stop using as default' }] : []),
+    { cmd: 'toggle', label: p.enabled ? 'Disable' : 'Enable' },
+    'sep',
+    { cmd: 'delete', label: 'Delete…' },
+  ], (cmd) => browserMenu(cmd, p));
+});
+
+async function browserPost(path, body) {
+  try {
+    applyBrowsers(await api(path, { method: 'POST', body: JSON.stringify({ rev: br.rev, ...body }) }));
+  } catch (err) {
+    alert(err.message);
+    showBrowsers().catch(() => {});
+  }
+}
+
+const profileBody = (p) => ({
+  id: p.id, label: p.label, engine: p.engine, executablePath: p.executablePath, userAgent: p.userAgent,
+  locale: p.locale, timezoneId: p.timezoneId, screen: p.screen, viewport: p.viewport, deviceScaleFactor: p.deviceScaleFactor,
+  headless: p.headless, persistent: p.persistent, hideWebdriver: p.hideWebdriver, enabled: p.enabled,
+});
+
+function browserMenu(cmd, p) {
+  if (cmd === 'edit') return openBrowserDialog(p);
+  if (cmd === 'dup') return openBrowserDialog({ ...p, id: null, label: `${p.label} (copy)`.slice(0, 60) });
+  if (cmd === 'default') return browserPost('/api/browsers/default', { id: p.id });
+  if (cmd === 'nodefault') return browserPost('/api/browsers/default', { id: null });
+  if (cmd === 'toggle') return browserPost('/api/browsers', { profile: { ...profileBody(p), enabled: !p.enabled } });
+  if (cmd === 'delete') {
+    if (!confirm(`Delete the browser profile “${p.label}”?`)) return;
+    const removeData = p.persistent && confirm('Also delete its saved cookies and history?\n\nOK = delete them · Cancel = keep the folder');
+    return browserPost('/api/browsers/delete', { id: p.id, removeData });
+  }
+}
+
+// ── profile dialog ──
+
+const brExe = () => brEdit.exes.find((x) => x.path === $('bf-exe').value);
+
+function autoLabel() {
+  const exe = brExe();
+  const loc = br.locations.find((l) => l.id === $('bf-location').value);
+  const major = String(exe?.version || '').split('.')[0];
+  return [`${exe?.product || 'Browser'} ${major}`.trim(), loc?.label.split(',')[0]].filter(Boolean).join(' · ').slice(0, 60);
+}
+
+function setLabelIfAuto() {
+  const cur = $('bf-label').value.trim();
+  if (!cur || cur === brEdit.autoLabel) $('bf-label').value = brEdit.autoLabel = autoLabel();
+}
+
+function applyLocation() {
+  const loc = br.locations.find((l) => l.id === $('bf-location').value);
+  if (!loc) return;
+  $('bf-locale').value = loc.locale;
+  $('bf-tz').value = loc.timezoneId;
+}
+
+function applyScreen() {
+  const s = br.screens[Number($('bf-screen').value)];
+  if (!s || $('bf-screen').value === '') return;
+  $('bf-sw').value = s.width;
+  $('bf-sh').value = s.height;
+  $('bf-vw').value = s.viewport.width;
+  $('bf-vh').value = s.viewport.height;
+  $('bf-dsf').value = s.deviceScaleFactor;
+}
+
+// A common screen (1920×1080 most often) and the location that matches the server's timezone.
+function generateBrowser() {
+  if (!$('bf-location').value) {
+    const local = br.locations.find((l) => l.timezoneId === br.host.timezone || l.aliases?.includes(br.host.timezone)) || br.locations[0];
+    $('bf-location').value = local.id;
+  }
+  const weights = [4, 2, 2, 1, 1];
+  let r = Math.random() * weights.reduce((a, b) => a + b, 0);
+  const i = weights.findIndex((w) => (r -= w) < 0);
+  $('bf-screen').value = String(Math.max(0, i));
+  applyLocation();
+  applyScreen();
+  $('bf-ua-mode').value = 'auto';
+  $('bf-ua').hidden = true;
+  for (const id of ['bf-persistent', 'bf-webdriver', 'bf-headless', 'bf-enabled']) $(id).checked = true;
+  setLabelIfAuto();
+}
+
+function openBrowserDialog(p, detected = null) {
+  if (!br.detected.length && !p) {
+    alert('No installed browser was found. Install one (see “Installed on the server”), then press Rescan.');
+    return;
+  }
+  brEdit.id = p?.id || null;
+  brEdit.autoLabel = '';
+  $('bf-title').textContent = p?.id ? `Edit “${p.label}”` : 'Add browser';
+  $('bf-error').textContent = '';
+  const exes = br.detected.map((b) => ({ path: b.path, engine: b.engine, product: b.product, version: b.version, text: `${b.product} ${b.version} · ${b.source === 'playwright' ? b.build : 'system'}` }));
+  if (p && !exes.some((x) => x.path === p.executablePath)) {
+    exes.unshift({ path: p.executablePath, engine: p.engine, product: p.product, version: p.version, text: `${p.product || 'Browser'} ${p.version || ''} · not found at ${p.executablePath}` });
+  }
+  brEdit.exes = exes;
+  $('bf-exe').innerHTML = exes.map((x) => `<option value="${esc(x.path)}">${esc(x.text)}</option>`).join('');
+  $('bf-location').innerHTML = '<option value="">Custom</option>' + br.locations.map((l) => `<option value="${esc(l.id)}">${esc(l.label)} (${esc(l.locale)}, ${esc(l.timezoneId)})</option>`).join('');
+  $('bf-screen').innerHTML = '<option value="">Custom</option>' + br.screens.map((s, i) => `<option value="${i}">${s.width}×${s.height}${s.deviceScaleFactor !== 1 ? ` @${s.deviceScaleFactor}x` : ''}</option>`).join('');
+  $('bf-exe').value = p?.executablePath || detected?.path || exes[0].path;
+
+  if (p) {
+    $('bf-label').value = p.label;
+    $('bf-locale').value = p.locale;
+    $('bf-tz').value = p.timezoneId;
+    $('bf-location').value = br.locations.find((l) => l.locale === p.locale && l.timezoneId === p.timezoneId)?.id || '';
+    $('bf-screen').value = String(br.screens.findIndex((s) => s.width === p.screen.width && s.height === p.screen.height));
+    if ($('bf-screen').selectedIndex < 0) $('bf-screen').value = '';
+    $('bf-sw').value = p.screen.width;
+    $('bf-sh').value = p.screen.height;
+    $('bf-vw').value = p.viewport.width;
+    $('bf-vh').value = p.viewport.height;
+    $('bf-dsf').value = p.deviceScaleFactor;
+    $('bf-ua-mode').value = p.userAgent && p.userAgent !== 'auto' ? 'custom' : 'auto';
+    $('bf-ua').value = p.userAgent && p.userAgent !== 'auto' ? p.userAgent : '';
+    $('bf-ua').hidden = $('bf-ua-mode').value !== 'custom';
+    $('bf-persistent').checked = p.persistent;
+    $('bf-webdriver').checked = p.hideWebdriver;
+    $('bf-headless').checked = p.headless;
+    $('bf-enabled').checked = p.enabled;
+  } else {
+    $('bf-label').value = '';
+    $('bf-location').value = '';
+    generateBrowser();
+  }
+  $('browser-dialog').showModal();
+  previewBrowser();
+}
+
+function formProfile() {
+  const exe = brExe();
+  const vw = Number($('bf-vw').value);
+  const vh = Number($('bf-vh').value);
+  // a typed viewport keeps a screen that still fits it (browser UI takes ~135px)
+  const sw = Math.max(Number($('bf-sw').value) || vw, vw);
+  const sh = Math.max(Number($('bf-sh').value) || vh + 135, vh);
+  return {
+    id: brEdit.id,
+    label: $('bf-label').value.trim(),
+    engine: exe?.engine,
+    executablePath: exe?.path,
+    userAgent: $('bf-ua-mode').value === 'custom' ? $('bf-ua').value.trim() : 'auto',
+    locale: $('bf-locale').value.trim(),
+    timezoneId: $('bf-tz').value.trim(),
+    screen: { width: sw, height: sh },
+    viewport: { width: vw, height: vh },
+    deviceScaleFactor: Number($('bf-dsf').value),
+    headless: $('bf-headless').checked,
+    persistent: $('bf-persistent').checked,
+    hideWebdriver: $('bf-webdriver').checked,
+    enabled: $('bf-enabled').checked,
+  };
+}
+
+// Ask the server what this form would send and what disagrees, as the admin types.
+function previewBrowser() {
+  clearTimeout(brPreviewTimer);
+  brPreviewTimer = setTimeout(async () => {
+    const seq = ++brPreviewSeq;
+    const profile = formProfile();
+    profile.label ||= 'preview';
+    try {
+      const r = await api('/api/browsers/preview', { method: 'POST', body: JSON.stringify({ profile }) });
+      if (seq !== brPreviewSeq) return;
+      $('bf-ua-preview').textContent = `Sends: ${r.userAgent || 'the browser’s own user agent (Firefox headless does not say “Headless”)'}`;
+      $('bf-warns').innerHTML = r.warnings.map((w) => `<li class="${esc(w.level)}">${esc(w.text)}</li>`).join('');
+    } catch (err) {
+      if (seq !== brPreviewSeq) return;
+      $('bf-ua-preview').textContent = '';
+      $('bf-warns').innerHTML = `<li class="warn">${esc(err.message)}</li>`;
+    }
+  }, 300);
+}
+
+$('bf-exe').addEventListener('change', setLabelIfAuto);
+$('bf-location').addEventListener('change', () => { applyLocation(); setLabelIfAuto(); });
+$('bf-screen').addEventListener('change', applyScreen);
+$('bf-generate').addEventListener('click', () => { generateBrowser(); previewBrowser(); });
+$('bf-ua-mode').addEventListener('change', () => {
+  const custom = $('bf-ua-mode').value === 'custom';
+  $('bf-ua').hidden = !custom;
+  if (custom && !$('bf-ua').value) $('bf-ua').value = $('bf-ua-preview').textContent.replace(/^Sends: /, '').startsWith('Mozilla/') ? $('bf-ua-preview').textContent.replace(/^Sends: /, '') : '';
+});
+for (const id of ['bf-locale', 'bf-tz']) $(id).addEventListener('input', () => { $('bf-location').value = ''; });
+for (const id of ['bf-vw', 'bf-vh', 'bf-dsf']) $(id).addEventListener('input', () => { $('bf-screen').value = ''; });
+$('browser-form').addEventListener('input', previewBrowser);
+$('browser-form').addEventListener('change', previewBrowser);
+
+$('browser-form').addEventListener('submit', async (e) => {
+  if (e.submitter?.value !== 'save') return;
+  e.preventDefault();
+  $('bf-error').textContent = '';
+  $('bf-save').disabled = true;
+  try {
+    applyBrowsers(await api('/api/browsers', { method: 'POST', body: JSON.stringify({ rev: br.rev, profile: formProfile() }) }));
+    $('browser-dialog').close();
+  } catch (err) {
+    $('bf-error').textContent = err.message;
+  } finally {
+    $('bf-save').disabled = false;
+  }
+});
+
+// ── live test: start the profile through Playwright MCP and show what a website sees ──
+
+async function runBrowserTest(id, btn) {
+  const p = br.profiles.find((x) => x.id === id);
+  btn.disabled = true;
+  btn.classList.add('busy');
+  btn.textContent = 'Testing…';
+  try {
+    showTestResult(p, await api('/api/browsers/test', { method: 'POST', body: JSON.stringify({ id }) }));
+  } catch (err) {
+    alert(err.message);
+  } finally {
+    showBrowsers().catch(() => {});
+  }
+}
+
+function showTestResult(p, r) {
+  $('test-title').textContent = `Test: ${p.label}`;
+  if (r.error) {
+    $('test-body').innerHTML = `<div class="note err">${esc(r.error)}</div>
+      <p class="muted" style="font-size:14px">The browser could not be started through the Playwright MCP server. Check that the command in mcpConfig works on the server (the first run may download @playwright/mcp) and that the browser path still exists.</p>`;
+  } else {
+    const s = r.seen || {};
+    const ch = s.uaData;
+    const facts = [
+      ['navigator.userAgent', s.userAgent], ['navigator.platform', s.platform], ['Languages', (s.languages || []).join(', ')],
+      ['Timezone', s.timezone], ['Screen', fmtScreen(s.screen)], ['Viewport', fmtScreen(s.viewport)], ['Pixel ratio', s.devicePixelRatio],
+      ['CPU cores', s.hardwareConcurrency], ['Memory (GB)', s.deviceMemory], ['Plugins', s.plugins], ['navigator.webdriver', String(s.webdriver)],
+      ['UA-CH brands', (ch?.fullVersionList || ch?.brands || []).map((b) => `${b.brand} ${b.version}`).join(', ')],
+      ['UA-CH platform', [ch?.platform, ch?.platformVersion, ch?.architecture].filter(Boolean).join(' ')],
+    ].filter(([, v]) => v != null && v !== '');
+    $('test-body').innerHTML = `<div class="note ${r.ok ? 'ok' : 'warn'}">${r.ok ? 'All checks passed.' : 'Some checks failed. Sites that fingerprint closely may flag this browser.'}</div>
+      <ul class="checks">${r.checks.map((c) => `<li class="${c.ok ? 'ok' : 'bad'}">${esc(c.label)}${c.detail ? `<small>${esc(c.detail)}</small>` : ''}</li>`).join('')}</ul>
+      <h2>What the page saw</h2>
+      <dl class="facts">${facts.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>
+      <h2 style="margin-top:16px">Request headers, in the order sent</h2>
+      <div class="table-wrap"><table class="sources">${(r.headers || []).map(([k, v]) => `<tr><td class="nowrap">${esc(k)}</td><td class="br-ua">${esc(v)}</td></tr>`).join('')}</table></div>`;
+  }
+  $('test-dialog').showModal();
+}
+
 let lastHash = location.hash;
 
 function highlightTab() {
   const group = location.hash.match(/^#\/edit\/([\w-]+)/)?.[1];
-  const tabs = { '#/tracker': 'tab-tracker', '#/account': 'tab-account' };
+  const tabs = { '#/tracker': 'tab-tracker', '#/account': 'tab-account', '#/browsers': 'tab-browsers' };
   const current = group ? null : tabs[location.hash] || 'tab-runs';
   $('tabs').querySelectorAll('a').forEach((a) => a.classList.toggle('on', group ? a.dataset.group === group : a.id === current));
 }
@@ -1768,7 +2209,7 @@ async function route() {
   const account = location.hash === '#/account';
   $('account-view').hidden = !account;
   if (account) {
-    for (const id of ['list-view', 'detail-view', 'rules-view', 'tracker-view']) $(id).hidden = true;
+    for (const id of ['list-view', 'detail-view', 'rules-view', 'tracker-view', 'browsers-view']) $(id).hidden = true;
     highlightTab();
     showAccount().catch((err) => formMsg('email-msg', err.message));
     return;
@@ -1778,13 +2219,19 @@ async function route() {
   const edit = location.hash.match(/^#\/edit\/([\w-]+)(?:\/(\d+))?$/);
   const historyPage = location.hash === '#/history';
   const tracker = location.hash === '#/tracker';
-  $('list-view').hidden = Boolean(run || edit || tracker);
+  const browsers = location.hash === '#/browsers';
+  $('browsers-view').hidden = !browsers;
+  $('list-view').hidden = Boolean(run || edit || tracker || browsers);
   $('tracker-view').hidden = !tracker;
   $('new-job').hidden = historyPage;
   $('history-back').hidden = !historyPage;
   $('detail-view').hidden = !run;
   $('rules-view').hidden = !edit;
   highlightTab();
+  if (browsers) {
+    showBrowsers().catch((err) => { $('br-error').textContent = err.message; $('br-error').hidden = false; });
+    return; // no polling: a dialog may be open
+  }
   if (edit) {
     // No polling here: a refresh must never touch text being edited.
     try { await showFiles(edit[1], edit[2] ?? null); } catch (err) { setMsg(err.message, 'err'); }
