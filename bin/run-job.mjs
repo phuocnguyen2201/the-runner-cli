@@ -16,7 +16,7 @@
 //   events.jsonl  raw stream-json events from claude
 //   result.md     final result (written by Claude, per the runner contract)
 //   meta.json     optional sources/keywords summary (written by Claude)
-//   playwright.json, mcp.json  browser profile settings for this run (when a profile applies)
+//   playwright*.json, guard-*.json, mcp.json  browser profiles + site rules for this run (when any apply)
 
 import { spawn } from 'node:child_process';
 import { readFileSync, writeFileSync, existsSync, mkdirSync, createWriteStream } from 'node:fs';
@@ -30,7 +30,7 @@ import { readdirSync } from 'node:fs';
 import { markdownToHtml, emailDocument } from '../lib/markdown.mjs';
 import { findUser, adminUser, userCfg } from '../lib/users.mjs';
 import { readPresets } from '../lib/presets.mjs';
-import { prepareRunBrowser } from '../lib/browsers.mjs';
+import { prepareRunBrowser, extendAllowedTools, readGuardSummaries } from '../lib/browsers.mjs';
 
 const [, , idArg = 'auto', requestArg = '', trigger = 'cli', userArg = ''] = process.argv;
 
@@ -102,23 +102,26 @@ const startedAt = new Date();
 updateStatus(dir, { state: 'running', pid: process.pid, startedAt: startedAt.toISOString() });
 logLine(`Job ${id} (${trigger}): ${request}`);
 
+// Browser profiles and site rules (shared by all users) rewrite the MCP config for this run.
+let browserSetup = { notes: [] };
+try {
+  browserSetup = prepareRunBrowser(baseCfg, opts.browserId ?? null, dir);
+} catch (err) {
+  browserSetup = { notes: [`Browser profiles not applied: ${err.message}`] };
+}
+for (const n of browserSetup.notes) logLine(n);
+const mcpConfig = browserSetup.mcpPath || cfg.mcpConfig;
+const allowedTools = browserSetup.mcpPath ? extendAllowedTools(cfg.allowedTools, browserSetup.mainServer, browserSetup.extraServers) : cfg.allowedTools;
+if (browserSetup.mcpPath) {
+  updateStatus(dir, { browser: browserSetup.browser, browsers: browserSetup.servers });
+  for (const s of browserSetup.servers) logLine(`Browser ${s.server}: ${s.label}${s.sites.length ? ` for ${s.sites.join(', ')}` : ''}`);
+}
+
 const args = [
   '-p', buildPrompt(),
   '--output-format', 'stream-json', '--verbose',
-  '--allowedTools', cfg.allowedTools,
+  '--allowedTools', allowedTools,
 ];
-let mcpConfig = cfg.mcpConfig;
-try {
-  const browser = prepareRunBrowser(baseCfg, opts.browserId ?? null, dir); // profiles are shared by all users
-  for (const n of browser.notes) logLine(n);
-  if (browser.mcpPath) {
-    mcpConfig = browser.mcpPath;
-    updateStatus(dir, { browser: browser.browser });
-    logLine(`Browser: ${browser.browser.label} (${browser.browser.product} ${browser.browser.version})`);
-  }
-} catch (err) {
-  logLine(`Browser profile not applied: ${err.message}`);
-}
 if (mcpConfig) args.push('--mcp-config', mcpConfig);
 if (cfg.model) args.push('--model', cfg.model);
 
@@ -159,6 +162,11 @@ process.on('SIGINT', () => stop('cancelled'));
 
 child.on('close', async (code) => {
   clearTimeout(timer);
+  const siteStats = readGuardSummaries(dir, browserSetup.servers);
+  if (siteStats.length) {
+    updateStatus(dir, { siteStats });
+    for (const x of siteStats) logLine(`Site ${x.site}: ${x.pages} page loads, waited ${x.waitedSec}s${x.blocked ? `, ${x.blocked} blocked` : ''}`);
+  }
   if (buffer.trim()) handleEvent(buffer.trim());
 
   // Fall back to Claude's final message when it didn't write result.md itself.
@@ -236,7 +244,7 @@ ${input}
 ---
 
 ## RUNNER CONTRACT (takes precedence over output paths above)
-
+${browserSetup.prompt ? `\n### Browsers (enforced by the runner)\n\n${browserSetup.prompt}\n` : ''}
 You are running unattended from a job runner. Nobody can answer questions.
 - Never ask the user anything and never wait for input. If something is ambiguous, pick the sensible default and note it in the result.
 - If a step or source fails, note it and continue with the rest.

@@ -74,7 +74,8 @@ test('playwright config for a persistent chromium profile', () => {
   assert.equal(iso.userDataDir, undefined);
   const ff = buildPlaywrightConfig(cfg, { ...chromium, engine: 'firefox' }, { info }).browser;
   assert.equal(ff.contextOptions.userAgent, undefined);
-  assert.deepEqual(ff.launchOptions.firefoxUserPrefs, { 'dom.webdriver.enabled': false });
+  assert.equal(ff.launchOptions.args, undefined);
+  assert.match(ff.initScript[0], /lib\/init\/hide-webdriver\.js$/);
 });
 
 test('MCP config: find the Playwright server and replace its browser flags', () => {

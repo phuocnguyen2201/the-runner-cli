@@ -255,6 +255,9 @@
   #browser-pick { max-width: 220px; }
   .br-sub { color: var(--muted); font-size: 12px; margin-top: 2px; overflow-wrap: anywhere; }
   .br-ua { font: 12px/1.45 var(--mono); color: var(--muted); overflow-wrap: anywhere; }
+  #br-table td.t-title { min-width: 0; }
+  #br-table td.t-title .br-ua { max-width: 300px; font-size: 11px; }
+  #br-table td.t-menu { width: 1%; }
   .star { color: var(--accent); font-weight: 700; }
   ul.warns { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 4px; font-size: 13px; }
   ul.warns li.warn { color: var(--warn); } ul.warns li.warn::before { content: '⚠ '; }
@@ -264,7 +267,7 @@
   ul.checks li.bad { color: var(--err); } ul.checks li.bad::before { content: '✗ '; font-weight: 700; }
   ul.checks small { color: var(--muted); font: 12px var(--mono); margin-left: 6px; overflow-wrap: anywhere; }
   #browser-dialog { width: min(640px, calc(100vw - 32px)); }
-  #browser-dialog select, #browser-dialog input[type=number] { width: 100%; font: inherit; padding: 7px 8px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); color: var(--text); }
+  #site-dialog select, #site-dialog input[type=number], #browser-dialog select, #browser-dialog input[type=number] { width: 100%; font: inherit; padding: 7px 8px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); color: var(--text); }
   #browser-dialog textarea { min-height: 64px; font: 12px/1.45 var(--mono); }
   .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
   .grid3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 0 12px; }
@@ -405,6 +408,28 @@
       <div class="note err" id="br-error" hidden></div>
       <div class="table-wrap"><table class="tracker" id="br-table"></table></div>
       <div class="empty" id="br-empty" hidden>No profiles yet. Jobs use the Playwright MCP defaults (a headless browser that says “HeadlessChrome”).</div>
+    </div>
+    <div class="card">
+      <div class="card-head">
+        <h2>Sites</h2>
+        <button class="primary" id="br-site-add" type="button">Add site</button>
+      </div>
+      <p class="muted" style="margin:0 0 10px;font-size:14px">Give a site its own browser profile so it always sees the same visitor with the same cookies, and pace it like a person would. The runner enforces these rules. A site with its own browser can't be opened in any other browser, and page loads wait, or stop once the limit is reached.</p>
+      <div class="table-wrap"><table class="tracker" id="br-sites"></table></div>
+    </div>
+    <div class="card">
+      <div class="card-head">
+        <h2>Install a version</h2>
+        <button type="button" class="ghost refresh" id="br-rel-refresh"><span class="ic" aria-hidden="true">↻</span> Refresh list</button>
+      </div>
+      <p class="muted" style="margin:0 0 10px;font-size:14px">Each Playwright release ships one Chromium and one Firefox build. Installing adds it next to the builds you have and replaces nothing. Firefox only works with the Playwright version that installed it, so use Chromium to move between versions.</p>
+      <div class="filters">
+        <label>Browser<select id="br-inst-engine"><option value="chromium">Chromium</option><option value="firefox">Firefox</option></select></label>
+        <label style="grid-column: span 2">Version<select id="br-inst-version"></select></label>
+      </div>
+      <div class="row"><span class="muted" id="br-rel-info" style="font-size:13px"></span><button class="ghost" id="br-inst-cancel" type="button" style="margin-left:auto" hidden>Cancel install</button><button class="primary" id="br-install" type="button" disabled>Install</button></div>
+      <div class="note" id="br-inst-status" hidden style="margin-top:10px"></div>
+      <pre class="log" id="br-inst-log" hidden></pre>
     </div>
     <div class="card">
       <div class="card-head">
@@ -610,6 +635,35 @@
     <div class="dlg-foot">
       <button class="ghost" value="cancel" formnovalidate>Cancel</button>
       <button class="primary" style="margin:0" value="save" id="bf-save">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="site-dialog">
+  <form method="dialog" id="site-form">
+    <div class="dlg-head"><h3 id="sf-title">Site</h3><button class="x" value="cancel" aria-label="Close" formnovalidate>×</button></div>
+    <div class="dlg-body">
+      <div id="sf-site-fields">
+        <label for="sf-label">Name</label>
+        <input type="text" id="sf-label" maxlength="60" placeholder="e.g. LinkedIn">
+        <label for="sf-patterns">Domains</label>
+        <input type="text" id="sf-patterns" placeholder="linkedin.com, licdn.com">
+        <div class="hint">Subdomains are included: linkedin.com also covers www.linkedin.com.</div>
+        <label for="sf-profile">Browser</label>
+        <select id="sf-profile"></select>
+        <div class="hint">A separate profile makes the site sticky. It always gets this browser, cookies and identity, even when a job picks another browser.</div>
+      </div>
+      <div class="grid2">
+        <div><label for="sf-delay">Seconds between page loads</label><input type="number" id="sf-delay" min="0" max="300" step="1" required></div>
+        <div><label for="sf-max">Max page loads per run</label><input type="number" id="sf-max" min="0" max="1000" step="1" required></div>
+      </div>
+      <div class="hint">Each wait adds up to 50% at random, so the rhythm isn't machine-regular. Clicks and typing on a paced site also get a short pause. 0 means no wait or no limit.</div>
+      <label class="check" id="sf-enabled-wrap"><input type="checkbox" id="sf-enabled" checked><span>Enabled</span></label>
+      <div class="error" id="sf-error"></div>
+    </div>
+    <div class="dlg-foot">
+      <button class="ghost" value="cancel" formnovalidate>Cancel</button>
+      <button class="primary" style="margin:0" value="save">Save</button>
     </div>
   </form>
 </dialog>
@@ -1095,7 +1149,9 @@ async function refreshDetail(id) {
     ['Finished', fmtDate(r.finishedAt)],
     ['Duration', fmtDuration(r.durationSec)],
     ['Trigger', r.trigger],
-    ['Browser', r.browser ? `${r.browser.label} (${[r.browser.product, r.browser.version].filter(Boolean).join(' ')})` : ''],
+    ['Browser', r.browsers?.length ? r.browsers.map((b) => `${b.label}${b.sites.length ? ` → ${b.sites.join(', ')}` : ''}`).join(' · ')
+      : r.browser ? `${r.browser.label} (${[r.browser.product, r.browser.version].filter(Boolean).join(' ')})` : ''],
+    ['Sites', (r.siteStats || []).map((x) => `${x.site}: ${x.pages} page loads, waited ${x.waitedSec}s${x.blocked ? `, ${x.blocked} blocked` : ''}`).join(' · ')],
     ['Summary', r.meta?.summary],
     ['Turns', r.turns],
     ['Cost', r.costUsd != null ? `$${Number(r.costUsd).toFixed(2)}` : ''],
@@ -1916,12 +1972,14 @@ function renderBrowsers() {
         <td>${esc(b.product)}</td><td class="nowrap">${esc(b.version)}</td>
         <td class="nowrap">${esc(b.source === 'playwright' ? `Playwright ${b.build}` : 'system')}</td>
         <td class="br-ua">${esc(b.path)}</td>
-        <td class="nowrap"><button class="ghost" type="button" data-use="${i}">${used.has(b.path) ? 'Add another' : 'Use'}</button></td></tr>`).join('')
+        <td class="nowrap"><button class="ghost" type="button" data-use="${i}">${used.has(b.path) ? 'Add another' : 'Use'}</button>${b.source === 'playwright' && !used.has(b.path) ? ` <button class="ghost" type="button" data-remove="${esc(b.build)}" title="Delete this build from the Playwright cache">Remove</button>` : ''}</td></tr>`).join('')
     : '<tr><td class="muted">No browser that Playwright can drive was found on the server.</td></tr>';
   const arm = d.host.platform === 'linux' && d.host.arch === 'arm64';
   $('br-install-hint').innerHTML = `Server: ${esc(d.host.platform)}/${esc(d.host.arch)}, timezone ${esc(d.host.timezone)}. `
     + (arm ? 'Google Chrome and Edge have no arm64 Linux builds. Use Playwright’s builds (<code>npx playwright install chromium firefox</code>) or Debian’s (<code>sudo apt install chromium</code>). ' : 'Install builds with <code>npx playwright install chromium firefox</code>. ')
-    + 'For another version, run <code>npx playwright@1.xx install chromium</code>: each Playwright release ships one browser version. Builds sit side by side. Press Rescan, then point a profile at the one you want.';
+    + 'Builds sit side by side. Use “Install a version” above, or run <code>npx playwright@1.xx install chromium</code> yourself and press Rescan.';
+  renderSites();
+  renderInstall();
 }
 
 $('br-rescan').addEventListener('click', async () => {
@@ -1934,6 +1992,10 @@ $('br-add').addEventListener('click', () => openBrowserDialog(null));
 $('br-detected').addEventListener('click', (e) => {
   const b = e.target.closest('button[data-use]');
   if (b) openBrowserDialog(null, br.detected[Number(b.dataset.use)]);
+  const rm = e.target.closest('button[data-remove]');
+  if (rm && confirm(`Delete the browser build ${rm.dataset.remove} from the Playwright cache?`)) {
+    browserPost('/api/browsers/remove-build', { build: rm.dataset.remove }).then(() => loadReleases());
+  }
 });
 $('br-table').addEventListener('click', (e) => {
   const t = e.target.closest('button[data-test]');
@@ -1942,9 +2004,14 @@ $('br-table').addEventListener('click', (e) => {
   if (!btn) return;
   const p = br.profiles.find((x) => x.id === btn.dataset.br);
   if (!p) return;
+  const cur = Number.parseInt(p.installedVersion || p.version, 10);
+  const alts = br.detected.filter((b) => b.engine === p.engine && b.path !== p.executablePath)
+    .map((b) => ({ cmd: `switch:${br.detected.indexOf(b)}`, label: `${b.major > cur ? 'Upgrade' : b.major < cur ? 'Downgrade' : 'Switch'} to ${b.product} ${b.version}` }));
   openMenu(btn, `br:${p.id}`, [
     { cmd: 'edit', label: 'Edit' },
     { cmd: 'dup', label: 'Duplicate' },
+    ...(alts.length ? ['sep', ...alts, 'sep'] : []),
+    ...(p.persistent ? [{ cmd: 'reset', label: 'Clear cookies & history…' }] : []),
     ...(p.enabled && p.id !== br.defaultId ? [{ cmd: 'default', label: 'Make default' }] : []),
     ...(p.id === br.defaultId ? [{ cmd: 'nodefault', label: 'Stop using as default' }] : []),
     { cmd: 'toggle', label: p.enabled ? 'Disable' : 'Enable' },
@@ -1968,7 +2035,20 @@ const profileBody = (p) => ({
   headless: p.headless, persistent: p.persistent, hideWebdriver: p.hideWebdriver, enabled: p.enabled,
 });
 
-function browserMenu(cmd, p) {
+async function browserMenu(cmd, p) {
+  if (cmd.startsWith('switch:')) {
+    const b = br.detected[Number(cmd.slice(7))];
+    const older = b.major < Number.parseInt(p.installedVersion || p.version, 10);
+    if (!confirm(`Switch “${p.label}” to ${b.product} ${b.version}?\nThe user agent and Client Hints follow the new version. Run Test afterwards.`)) return;
+    const reset = older && p.persistent && confirm('A browser profile made by a newer version may not open in an older one.\n\nOK = start with fresh cookies (recommended for a downgrade) · Cancel = keep them');
+    await browserPost('/api/browsers', { profile: { ...profileBody(p), executablePath: b.path, engine: b.engine } });
+    if (reset) await browserPost('/api/browsers/reset-data', { id: p.id });
+    return;
+  }
+  if (cmd === 'reset') {
+    if (confirm(`Delete the saved cookies, logins and history of “${p.label}”? The next run starts as a new visitor.`)) return browserPost('/api/browsers/reset-data', { id: p.id });
+    return;
+  }
   if (cmd === 'edit') return openBrowserDialog(p);
   if (cmd === 'dup') return openBrowserDialog({ ...p, id: null, label: `${p.label} (copy)`.slice(0, 60) });
   if (cmd === 'default') return browserPost('/api/browsers/default', { id: p.id });
@@ -2194,6 +2274,191 @@ function showTestResult(p, r) {
   $('test-dialog').showModal();
 }
 
+// ── install a version (Phase 2) ──
+
+let brReleases = null;
+let brInstallTimer = null;
+
+async function loadReleases(refresh = false) {
+  $('br-rel-info').textContent = refresh ? 'Refreshing…' : 'Loading the release list…';
+  try {
+    brReleases = await api(`/api/browsers/releases${refresh ? '?refresh=1' : ''}`);
+    renderReleaseOptions();
+  } catch (err) {
+    $('br-rel-info').textContent = err.message;
+  }
+}
+
+function renderReleaseOptions() {
+  if (!brReleases) return;
+  const engine = $('br-inst-engine').value;
+  const sel = $('br-inst-version');
+  const prev = sel.value;
+  const rows = brReleases.releases.filter((r) => r[engine]);
+  const name = engine === 'firefox' ? 'Firefox' : 'Chromium';
+  sel.innerHTML = rows.map((r) => {
+    const b = r[engine];
+    const tag = b.installed ? (b.usedBy.length ? ` · ✓ in use by ${b.usedBy.join(', ')}` : ' · ✓ installed') : '';
+    return `<option value="${esc(r.version)}">${esc(`${name} ${b.browserVersion} · Playwright ${r.version}${r.version === brReleases.latest ? ' (latest)' : ''}${tag}`)}</option>`;
+  }).join('');
+  if ([...sel.options].some((o) => o.value === prev)) sel.value = prev;
+  const installedHere = rows.filter((r) => r[engine].installed).length;
+  $('br-rel-info').textContent = `${rows.length} releases, ${installedHere} installed${brReleases.error ? ` · ${brReleases.error}` : ''} · list from ${fmtDate(brReleases.fetchedAt)}`;
+  updateInstallButton();
+}
+
+function updateInstallButton() {
+  const r = brReleases?.releases.find((x) => x.version === $('br-inst-version').value);
+  const b = r?.[$('br-inst-engine').value];
+  const running = br?.install?.state === 'running';
+  $('br-install').disabled = !b || b.installed || running;
+  $('br-install').textContent = running ? 'Installing…' : b?.installed ? 'Installed' : 'Install';
+  $('br-inst-cancel').hidden = !running;
+  $('br-install').style.marginLeft = running ? '0' : '';
+}
+
+function renderInstall() {
+  const t = br.install;
+  $('br-inst-status').hidden = !t;
+  $('br-inst-log').hidden = !t?.log;
+  if (t) {
+    const what = `${t.engine === 'firefox' ? 'Firefox' : 'Chromium'} ${t.browserVersion || ''} (Playwright ${t.version})`;
+    $('br-inst-status').className = `note ${t.state === 'done' ? 'ok' : t.state === 'failed' ? 'err' : ''}`;
+    $('br-inst-status').textContent = t.state === 'running' ? `Installing ${what}… This can take a few minutes on a Raspberry Pi.`
+      : t.state === 'done' ? `Installed ${what} ${fmtDate(t.finishedAt)}. Point a profile at it (⋯ → Upgrade/Downgrade) or press Use below.`
+      : `Install of ${what} failed${t.error ? `: ${t.error}` : t.code != null ? ` (exit ${t.code})` : ''}. On Linux, missing system libraries need: sudo npx playwright@${t.version} install-deps ${t.engine}`;
+    const log = $('br-inst-log');
+    log.textContent = t.log || '';
+    log.scrollTop = log.scrollHeight;
+  }
+  updateInstallButton();
+  clearTimeout(brInstallTimer);
+  if (t?.state === 'running') brInstallTimer = setTimeout(pollInstall, 2000);
+}
+
+async function pollInstall() {
+  if ($('browsers-view').hidden) return;
+  try {
+    const { install } = await api('/api/browsers/install');
+    const finished = br.install?.state === 'running' && install?.state !== 'running';
+    br.install = install;
+    if (finished) {
+      await showBrowsers(true);
+      await loadReleases();
+    } else {
+      renderInstall();
+    }
+  } catch {
+    brInstallTimer = setTimeout(pollInstall, 5000);
+  }
+}
+
+$('br-inst-engine').addEventListener('change', renderReleaseOptions);
+$('br-inst-version').addEventListener('change', updateInstallButton);
+$('br-rel-refresh').addEventListener('click', () => loadReleases(true));
+$('br-inst-cancel').addEventListener('click', async () => {
+  if (!confirm('Stop the running install?')) return;
+  try { await api('/api/browsers/install/cancel', { method: 'POST', body: '{}' }); } catch (err) { alert(err.message); }
+});
+$('br-install').addEventListener('click', async () => {
+  const engine = $('br-inst-engine').value;
+  const version = $('br-inst-version').value;
+  $('br-install').disabled = true;
+  try {
+    const { install } = await api('/api/browsers/install', { method: 'POST', body: JSON.stringify({ engine, version }) });
+    br.install = install;
+    renderInstall();
+  } catch (err) {
+    alert(err.message);
+    updateInstallButton();
+  }
+});
+
+// ── site rules (Phase 3) ──
+
+const brSite = { id: null, other: false };
+const profileName = (id) => {
+  if (!id) {
+    const def = br.profiles.find((p) => p.id === br.defaultId);
+    return `Job's browser${def ? ` (${def.label})` : ''}`;
+  }
+  return br.profiles.find((p) => p.id === id)?.label || 'missing profile';
+};
+const waitText = (x) => (x.minDelaySec ? `${x.minDelaySec}–${Math.round(x.minDelaySec * 1.5)}s` : 'no wait');
+
+function renderSites() {
+  const d = br;
+  const rows = d.sites.map((x) => {
+    const p = x.profileId ? d.profiles.find((q) => q.id === x.profileId) : null;
+    const problem = x.profileId && (!p || !p.enabled) ? '<div class="br-sub" style="color:var(--warn)">⚠ profile disabled or missing: uses the job’s browser</div>' : '';
+    return `<tr class="${x.enabled ? '' : 'closed'}">
+      <td class="t-title"><strong>${esc(x.label)}</strong>${x.enabled ? '' : ' <span class="tag">disabled</span>'}<div class="br-sub">${esc(x.patterns.join(', '))}</div></td>
+      <td>${esc(profileName(x.profileId))}${x.profileId ? ' <span class="tag" title="Always this browser, never another one">sticky</span>' : ''}${problem}</td>
+      <td class="nowrap">${esc(waitText(x))}</td>
+      <td class="nowrap">${esc(x.maxPages || 'no limit')}</td>
+      <td class="t-menu"><button type="button" class="dots" data-site="${esc(x.id)}" aria-haspopup="menu" aria-expanded="false" title="More" aria-label="More options">⋯</button></td>
+    </tr>`;
+  }).join('');
+  $('br-sites').innerHTML = '<tr><th>Site</th><th>Browser</th><th>Between page loads</th><th>Max page loads / run</th><th></th></tr>' + rows
+    + `<tr><td class="t-title"><strong>All other sites</strong><div class="br-sub">per site, for every domain without a rule</div></td>
+      <td>${esc(profileName(null))}</td><td class="nowrap">${esc(waitText(d.pacing))}</td><td class="nowrap">${esc(d.pacing.maxPages || 'no limit')}</td>
+      <td class="t-menu"><button class="ghost" type="button" id="br-pacing-edit">Edit</button></td></tr>`;
+}
+
+function openSiteDialog(site, other = false) {
+  brSite.id = site?.id || null;
+  brSite.other = other;
+  $('sf-title').textContent = other ? 'All other sites' : site ? `Edit “${site.label}”` : 'Add site';
+  $('sf-site-fields').hidden = other;
+  for (const id of ['sf-label', 'sf-patterns']) $(id).required = !other;
+  $('sf-profile').innerHTML = `<option value="">The job’s browser (no separate profile)</option>`
+    + br.profiles.map((p) => `<option value="${esc(p.id)}">${esc(p.label)}${p.enabled ? '' : ' (disabled)'}</option>`).join('');
+  const src = other ? br.pacing : site;
+  $('sf-label').value = site?.label || '';
+  $('sf-patterns').value = site?.patterns.join(', ') || '';
+  $('sf-profile').value = site?.profileId || '';
+  $('sf-delay').value = src?.minDelaySec ?? 8;
+  $('sf-max').value = src?.maxPages ?? 0;
+  $('sf-enabled').checked = site ? site.enabled : true;
+  $('sf-error').textContent = '';
+  $('site-dialog').showModal();
+}
+
+$('br-site-add').addEventListener('click', () => openSiteDialog(null));
+$('br-sites').addEventListener('click', (e) => {
+  if (e.target.closest('#br-pacing-edit')) { openSiteDialog(null, true); return; }
+  const btn = e.target.closest('button.dots[data-site]');
+  if (!btn) return;
+  const site = br.sites.find((x) => x.id === btn.dataset.site);
+  if (!site) return;
+  openMenu(btn, `site:${site.id}`, [
+    { cmd: 'edit', label: 'Edit' },
+    { cmd: 'toggle', label: site.enabled ? 'Disable' : 'Enable' },
+    'sep',
+    { cmd: 'delete', label: 'Delete…' },
+  ], (cmd) => {
+    if (cmd === 'edit') return openSiteDialog(site);
+    if (cmd === 'toggle') return browserPost('/api/browsers/sites', { site: { ...site, enabled: !site.enabled } });
+    if (cmd === 'delete' && confirm(`Delete the site rule “${site.label}”?`)) return browserPost('/api/browsers/sites/delete', { id: site.id });
+  });
+});
+
+$('site-form').addEventListener('submit', async (e) => {
+  if (e.submitter?.value !== 'save') return;
+  e.preventDefault();
+  $('sf-error').textContent = '';
+  const limits = { minDelaySec: Number($('sf-delay').value || 0), maxPages: Number($('sf-max').value || 0) };
+  const [path, body] = brSite.other
+    ? ['/api/browsers/pacing', { pacing: limits }]
+    : ['/api/browsers/sites', { site: { id: brSite.id, label: $('sf-label').value.trim(), patterns: $('sf-patterns').value, profileId: $('sf-profile').value || null, enabled: $('sf-enabled').checked, ...limits } }];
+  try {
+    applyBrowsers(await api(path, { method: 'POST', body: JSON.stringify({ rev: br.rev, ...body }) }));
+    $('site-dialog').close();
+  } catch (err) {
+    $('sf-error').textContent = err.message;
+  }
+});
+
 let lastHash = location.hash;
 
 function highlightTab() {
@@ -2229,8 +2494,8 @@ async function route() {
   $('rules-view').hidden = !edit;
   highlightTab();
   if (browsers) {
-    showBrowsers().catch((err) => { $('br-error').textContent = err.message; $('br-error').hidden = false; });
-    return; // no polling: a dialog may be open
+    showBrowsers().then(() => { if (!brReleases) loadReleases(); }).catch((err) => { $('br-error').textContent = err.message; $('br-error').hidden = false; });
+    return; // no polling (a dialog may be open); a running install polls on its own
   }
   if (edit) {
     // No polling here: a refresh must never touch text being edited.

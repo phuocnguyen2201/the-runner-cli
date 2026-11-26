@@ -23,7 +23,9 @@ import { readApplications, readScanHistory, readReport, pairKey, APPLIED_STATES 
 import {
   readBrowsers, saveProfile, deleteProfile, setDefaultProfile, changeBrowsers, detectBrowsers, checkProfile,
   normalizeProfile, resolveUserAgent, browserInfo, mcpStatus, testProfile, LOCATIONS, SCREENS, hostTimezone,
+  saveSite, deleteSite, savePacing, resetProfileData,
 } from './lib/browsers.mjs';
+import { listReleases, annotateReleases, startInstall, installStatus, removeBuild, cancelInstall } from './lib/browser-installs.mjs';
 
 const cfg = loadConfig();
 const host = resolveHost(cfg.host);
@@ -263,6 +265,9 @@ function browsersPayload(store = readBrowsers(cfg), fresh = false) {
     rev: store.rev,
     defaultId: store.defaultId,
     profiles: store.profiles.map(browserView),
+    sites: store.sites,
+    pacing: store.pacing,
+    install: installStatus(cfg),
     detected: detectBrowsers({ fresh }),
     locations: LOCATIONS,
     screens: SCREENS,
@@ -275,8 +280,25 @@ async function browsersApi(req, res, path, url) {
   if (req.method === 'GET' && path === '/api/browsers') {
     return json(res, 200, browsersPayload(undefined, url.searchParams.get('rescan') === '1'));
   }
+  if (req.method === 'GET' && path === '/api/browsers/releases') {
+    const list = await listReleases(cfg, { refresh: url.searchParams.get('refresh') === '1' });
+    return json(res, 200, { fetchedAt: list.fetchedAt, latest: list.latest, error: list.error ?? null, releases: annotateReleases(cfg, list.releases) });
+  }
+  if (req.method === 'GET' && path === '/api/browsers/install') return json(res, 200, { install: installStatus(cfg) });
   if (req.method !== 'POST') return json(res, 404, { error: 'not found' });
   const body = await readBody(req, 64 * 1024);
+  if (path === '/api/browsers/install') {
+    const list = await listReleases(cfg);
+    return json(res, 202, { install: startInstall(cfg, { engine: body.engine, version: body.version }, list.releases) });
+  }
+  if (path === '/api/browsers/install/cancel') {
+    cancelInstall();
+    return json(res, 202, { install: installStatus(cfg) });
+  }
+  if (path === '/api/browsers/remove-build') {
+    removeBuild(cfg, body.build);
+    return json(res, 200, browsersPayload());
+  }
   const rev = Number.isInteger(body.rev) ? body.rev : null;
   if (path === '/api/browsers') {
     const { store, profile } = saveProfile(cfg, rev, body.profile || {});
@@ -288,6 +310,13 @@ async function browsersApi(req, res, path, url) {
     const view = browserView(p);
     return json(res, 200, { userAgent: view.resolvedUserAgent, version: view.installedVersion, product: p.product, warnings: view.warnings });
   }
+  if (path === '/api/browsers/reset-data') {
+    resetProfileData(cfg, String(body.id ?? ''));
+    return json(res, 200, browsersPayload());
+  }
+  if (path === '/api/browsers/sites') return json(res, 200, browsersPayload(saveSite(cfg, rev, body.site || {})));
+  if (path === '/api/browsers/sites/delete') return json(res, 200, browsersPayload(deleteSite(cfg, rev, String(body.id ?? ''))));
+  if (path === '/api/browsers/pacing') return json(res, 200, browsersPayload(savePacing(cfg, rev, body.pacing || {})));
   if (path === '/api/browsers/default') return json(res, 200, browsersPayload(setDefaultProfile(cfg, rev, body.id ?? null)));
   if (path === '/api/browsers/delete') return json(res, 200, browsersPayload(deleteProfile(cfg, rev, String(body.id ?? ''), Boolean(body.removeData))));
   if (path === '/api/browsers/test') {

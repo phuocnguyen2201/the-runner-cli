@@ -14,7 +14,9 @@ It has no npm dependencies: plain Node ≥ 20 and one HTML page.
 
 ```
 server.mjs            web server + JSON API
-lib/browsers.mjs      browser profiles → Playwright MCP config per run
+lib/browsers.mjs      browser profiles + site rules → Playwright MCP config per run
+lib/browser-installs.mjs  Playwright release list, install / remove browser builds
+lib/guard.mjs, bin/mcp-guard.mjs  per-site routing, pacing and page caps (MCP proxy)
 bin/run-job.mjs       runs one job: claude -p → runs/<id>/ → email
 lib/config.mjs        shared config / run-folder helpers
 public/index.html     the UI
@@ -127,7 +129,11 @@ The admin's **Browsers** tab controls which real browser the Playwright MCP serv
 - **Real versions only.** A profile points at an installed browser binary. The user agent is built from that binary's real version, with only "Headless" removed, so it agrees with the `sec-ch-ua` Client Hints, the JS engine and the TLS fingerprint. A custom UA is allowed, but you get a warning when it claims another OS or version.
 - **Upgrade or downgrade** by installing another build next to the current one and pointing the profile at it. Each Playwright release ships one browser version, e.g. `npx playwright@1.50 install chromium`. Then press **Rescan**. On a Raspberry Pi (arm64) there are no Google Chrome or Edge builds: use Playwright's Chromium/Firefox or `sudo apt install chromium`. Firefox only works with the Playwright version that installed it.
 - **Looks like one person:** a locale and timezone that match the server's IP, a common screen size with a realistic viewport, cookies and history kept between runs (`browsersDir/<id>/profile/`), and `navigator.webdriver` hidden.
+- **Install a version** lists the last 24 Playwright releases with the Chromium and Firefox version each one ships (from the npm registry and jsDelivr, cached for 12 h in `browsersDir/releases.json`). Install runs `npx playwright@<version> install <engine>` in the background, with a live log, a Cancel button and a 20-minute timeout. A profile's ⋯ menu offers **Upgrade/Downgrade to** every other installed build of the same engine. A downgrade offers to clear the saved cookies, because a newer profile may not open in an older browser. **Remove** deletes an unused build from the Playwright cache. If a Linux install fails on missing libraries, run `sudo npx playwright@<version> install-deps <engine>`.
+- **Sites** give a domain (subdomains included) its own **sticky** profile, which is used for that site in every run, plus **pacing** (seconds between page loads, with up to 50% random extra) and a **cap** on page loads per run. "All other sites" sets the same limits for each other domain.
 - **Test** starts the profile through your own `mcpConfig` server. It opens a local page and shows what a website sees: request headers in order, the user agent, Client Hints, webdriver, timezone and screen, each checked against the profile.
+
+Site rules are enforced, not just requested in the prompt. Each Playwright server runs behind `bin/mcp-guard.mjs`, a small stdio MCP proxy. It refuses to open a sticky site in the wrong browser, holds page loads back until the gap has passed, adds a short pause to clicks and typing on paced sites, and answers "page limit reached" once the cap is hit. Each sticky profile gets its own server, `<server>_<profile id>` (e.g. `mcp__playwright_linkedin__*`). Its tools are added to `--allowedTools` next to your Playwright entries, and the prompt tells Claude which server belongs to which site. Per-site counts (page loads, time waited, blocked calls) appear in the run's log and on the run page. Navigation started from inside page scripts (`browser_evaluate`) is paced but cannot be routed.
 
 For each run, the runner writes `runs/<id>/playwright.json` (the `@playwright/mcp --config` file) and `runs/<id>/mcp.json`, a copy of `mcpConfig` whose Playwright server gets `--config` instead of flags like `--headless`, `--browser` or `--user-agent`. The run page shows which browser was used. Without profiles, or without a Playwright server in `mcpConfig`, jobs run exactly as before.
 
