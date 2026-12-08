@@ -12,7 +12,7 @@ import {
 import { editableFiles, fileGroups, fileInfo, readEditable, saveEditable, readVersion } from './lib/files.mjs';
 import {
   itemActions, publicActions, itemKey, cleanItem, fillTemplate, readStore, updateItemState, runCommandAction,
-  OUTCOMES, setItemOutcome, changeRevisions,
+  OUTCOMES, setItemOutcome, changeRevisions, mergeKeysInto,
 } from './lib/items.mjs';
 import {
   hasUsers, findUser, adminUser, listUsers, createUser, updateUser, verifyPassword,
@@ -20,6 +20,7 @@ import {
 } from './lib/users.mjs';
 import { readPresets, changePresets } from './lib/presets.mjs';
 import { readApplications, readScanHistory, readReport, pairKey, APPLIED_STATES } from './lib/career.mjs';
+import { mergeSamePosting } from './lib/tracker-merge.mjs';
 import {
   readBrowsers, saveProfile, deleteProfile, setDefaultProfile, changeBrowsers, detectBrowsers, checkProfile,
   normalizeProfile, resolveUserAgent, browserInfo, mcpStatus, testProfile, LOCATIONS, SCREENS, hostTimezone,
@@ -502,6 +503,7 @@ function trackedItems(ucfg, user) {
     out.push(trackerEntry(key, { item, runId: raw ? id : null, index: raw ? 0 : null, at: status.startedAt || status.createdAt || null, pasteRunId: id }, states, store[key]?._status, store[key]?._revisions));
   }
 
+  mergeSamePosting(out, actions);
   mergeApplications(ucfg, out, keys, store, actions, firstSeen, seenByPair);
   return out;
 }
@@ -565,7 +567,9 @@ async function setOutcome(req, res, ucfg, user) {
   const key = String(body.key ?? '');
   const status = body.status == null ? null : String(body.status);
   if (status && !OUTCOMES.includes(status)) return json(res, 400, { error: `status must be one of: ${OUTCOMES.join(', ')}` });
-  if (!trackedItems(ucfg, user).some((x) => x.key === key)) return json(res, 404, { error: 'item not found in tracker' });
+  const entry = trackedItems(ucfg, user).find((x) => x.key === key);
+  if (!entry) return json(res, 404, { error: 'item not found in tracker' });
+  if (entry.aliases?.length) mergeKeysInto(ucfg, key, entry.aliases);
   const date = /^\d{4}-\d{2}-\d{2}$/.test(body.date || '') ? body.date : new Date().toISOString().slice(0, 10);
   const outcome = status ? { status, date, note: String(body.note ?? '').slice(0, 2000), at: new Date().toISOString() } : null;
   json(res, 200, { outcome: setItemOutcome(ucfg, key, outcome) });
@@ -575,7 +579,9 @@ async function setOutcome(req, res, ucfg, user) {
 async function changeRevision(req, res, ucfg, user) {
   const body = await readBody(req);
   const key = String(body.key ?? '');
-  if (!trackedItems(ucfg, user).some((x) => x.key === key)) return json(res, 404, { error: 'item not found in tracker' });
+  const entry = trackedItems(ucfg, user).find((x) => x.key === key);
+  if (!entry) return json(res, 404, { error: 'item not found in tracker' });
+  if (entry.aliases?.length) mergeKeysInto(ucfg, key, entry.aliases);
   const revisions = changeRevisions(ucfg, key, (list) => {
     if (body.remove != null) {
       if (!Number.isInteger(body.remove) || !list[body.remove]) throw Object.assign(new Error('revision not found'), { status: 404 });

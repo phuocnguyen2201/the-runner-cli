@@ -1572,6 +1572,13 @@ async function saveRevision(entry, body) {
   route();
 }
 
+// Same job found on several platforms (merged into one row): link the other postings.
+function postedOnHtml(x) {
+  const others = (x.sources || []).filter((src) => src.url !== x.item.url);
+  if (!others.length) return '';
+  return `also on ${others.map((src) => `<a href="${esc(src.url)}" target="_blank" rel="noopener noreferrer" style="font-size:12px">${esc(src.host || src.url)}</a>`).join(', ')}`;
+}
+
 // Accordion body: the item's history as five steps.
 function timelineHtml(x) {
   const actions = appCfg.itemActions || [];
@@ -1740,7 +1747,7 @@ function renderTracker() {
         ? `<a href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">${hl(it.title || it.url, qt)}</a>`
         : `<strong>${hl(it.title || '(untitled)', qt)}</strong>`;
       const sub = [it.location ? esc(it.location) : '', x.runId ? `<a class="back" href="#/run/${esc(x.runId)}" style="font-size:12px">found in run</a>` : '',
-        x.career ? `applications.md #${esc(x.career.num)}` : ''].filter(Boolean);
+        x.career ? `applications.md #${esc(x.career.num)}` : '', postedOnHtml(x)].filter(Boolean);
       const cells = actions.map((a) => {
         const st = x.states?.[a.id];
         if (!st && x.runId == null) return '<td class="muted">—</td>';
