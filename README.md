@@ -200,6 +200,11 @@ It also reads a career-ops-style tracker in `projectDir` (read-only; the runner 
   - **Revise…**: the company came back (e.g. they couldn't find the right candidate). Adds a dated event; there can be several, and each can be removed in Details.
 - The Outcome column shows the current stage. A revision dated on or after the ghosted/rejected date re-opens the item (shown as *Revised*); ghosted/rejected items are dimmed and always listed after the others, whatever the sort. The Status filter and *Outcome date* sort use this stage.
 - Stored in `runs/items.json` as `_status` and `_revisions`.
+- **⋯ → Mark not applied** undoes the first `command` action (e.g. Applied), so the job goes back to Scan history. It does not undo what the command itself did, and a job marked applied in `data/applications.md` must be changed there.
+
+### Scan history
+
+The **Scan history** tab lists every item found in your runs that is not applied yet (one row per job, even when it was posted on several platforms), with the same filters and sort as the Tracker (remembered separately). Press **Applied** on a row and it moves to the Tracker. Rows that are only in `data/scan-history.tsv` are not listed, because they have no run to act from.
 
 ## Presets
 

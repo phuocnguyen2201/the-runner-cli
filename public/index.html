@@ -290,6 +290,7 @@
     </div>
     <nav class="tabs" id="tabs">
       <a href="#" id="tab-runs" class="on">Runs</a>
+      <a href="#/scanned" id="tab-scanned">Scan history</a>
       <a href="#/tracker" id="tab-tracker">Tracker</a>
       <a href="#/browsers" id="tab-browsers" hidden>Browsers</a>
     </nav>
@@ -1340,6 +1341,10 @@ const PAGE_SIZES = ['5', '10'];
 let page = 1;
 let trackerCtx = { items: [] };
 let sortDir = 'desc';
+// The tracker view also shows Scan history (#/scanned): scanned items not applied yet, own saved filters.
+let trackerMode = 'tracker';
+const isScanned = () => trackerMode === 'scanned';
+const filterKey = () => (isScanned() ? 'scanned-filters' : TRACKER_KEY);
 
 const pad2 = (n) => String(n).padStart(2, '0');
 const localDay = (iso) => {
@@ -1357,13 +1362,11 @@ const commandAction = () => (appCfg.itemActions || []).find((a) => a.type === 'c
 function setupTracker() {
   const actions = appCfg.itemActions || [];
   $('tab-tracker').textContent = appCfg.trackerLabel || 'Tracker';
-  $('t-heading').dataset.label = appCfg.trackerLabel || 'Tracker';
   $('f-status').innerHTML = '<option value="">All tracked</option>' + actions.map((a) =>
     `<option value="has:${esc(a.id)}">${esc(a.doneLabel)}</option><option value="not:${esc(a.id)}">Not ${esc(a.label.toLowerCase())}</option>`).join('') +
     '<option value="out:none">Still open</option><option value="out:ghosted">Ghosted</option><option value="out:rejected">Rejected</option><option value="out:revised">Revised</option>' +
     ['responded', 'interview', 'offer', 'discarded', 'skip'].map((k) => `<option value="out:${k}">${OUTCOME_LABEL[k]}</option>`).join('');
   const cmd = commandAction();
-  $('f-applied-wrap').hidden = !cmd;
   if (cmd) $('f-applied-label').textContent = `${cmd.label} date`;
   $('f-sort').innerHTML = [
     ['scanned', 'Date scanned'],
@@ -1372,17 +1375,7 @@ function setupTracker() {
     ['company', 'Company'],
     ['title', 'Job title'],
   ].map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join('');
-
-  try {
-    const saved = JSON.parse(localStorage.getItem(TRACKER_KEY) || 'null');
-    if (saved) {
-      for (const id of FILTER_IDS) if (saved[id] != null) $(id).value = saved[id];
-      if (!PAGE_SIZES.includes($('f-size').value)) $('f-size').value = '10';
-      if (!$('f-sort').value) $('f-sort').value = 'scanned';
-      if (saved.dir === 'asc' || saved.dir === 'desc') sortDir = saved.dir;
-    }
-  } catch {}
-  $('f-dir').textContent = sortDir === 'asc' ? '↑' : '↓';
+  setTrackerMode('tracker');
 
   $('filters').addEventListener('input', onFilterChange);
   $('f-dir').addEventListener('click', () => { sortDir = sortDir === 'asc' ? 'desc' : 'asc'; onFilterChange(); });
@@ -1438,6 +1431,32 @@ function setupTracker() {
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeMenu(); });
   window.addEventListener('scroll', closeMenu, true);
   window.addEventListener('resize', closeMenu);
+}
+
+// Switch the view between Tracker and Scan history, loading that tab's saved filters.
+function setTrackerMode(mode) {
+  trackerMode = mode;
+  trackerCtx = { items: [] };
+  page = 1;
+  for (const id of FILTER_IDS) $(id).value = '';
+  $('f-size').value = '10';
+  $('f-sort').value = 'scanned';
+  sortDir = 'desc';
+  try {
+    const saved = JSON.parse(localStorage.getItem(filterKey()) || 'null');
+    if (saved) {
+      for (const id of FILTER_IDS) if (saved[id] != null) $(id).value = saved[id];
+      if (!PAGE_SIZES.includes($('f-size').value)) $('f-size').value = '10';
+      if (!$('f-sort').value) $('f-sort').value = 'scanned';
+      if (saved.dir === 'asc' || saved.dir === 'desc') sortDir = saved.dir;
+    }
+  } catch {}
+  $('f-dir').textContent = sortDir === 'asc' ? '↑' : '↓';
+  $('f-applied-wrap').hidden = isScanned() || !commandAction(); // nothing here is applied
+  const label = isScanned() ? 'Scan history' : appCfg.trackerLabel || 'Tracker';
+  $('t-heading').dataset.label = label;
+  $('t-heading').textContent = label;
+  $('t-table').innerHTML = '';
 }
 
 // ── generic ⋯ menu ──
@@ -1509,8 +1528,11 @@ function openRowMenu(btn) {
     { cmd: 'revise', label: 'Revise…' },
   ];
   if (entry.outcome) items.push('sep', { cmd: 'clear', label: 'Clear ghosted/rejected' });
+  const applied = commandAction();
+  if (applied && entry.states?.[applied.id]) items.push('sep', { cmd: 'unapply', label: `Mark not ${applied.label.toLowerCase()}` });
   openMenu(btn, `row:${entry.key}`, items, (cmd) => {
-    if (cmd === 'revise') openReviseDialog(entry);
+    if (cmd === 'unapply') { if (confirm(`Mark “${entry.item.title || ''}” as not ${applied.label.toLowerCase()}?\nIt goes back to Scan history (if it was found in a run).`)) unapply(entry); }
+    else if (cmd === 'revise') openReviseDialog(entry);
     else if (cmd === 'clear') { if (confirm(`Clear the ${entry.outcome.status} status of “${entry.item.title || ''}”?`)) saveOutcome(entry, null); }
     else openOutcomeDialog(entry, cmd);
   });
@@ -1556,6 +1578,15 @@ function openReviseDialog(entry) {
 async function saveOutcome(entry, status, date, note) {
   try {
     await api('/api/tracker/status', { method: 'POST', body: JSON.stringify({ key: entry.key, status, date, note }) });
+  } catch (err) {
+    alert(err.message);
+  }
+  route();
+}
+
+async function unapply(entry) {
+  try {
+    await api('/api/tracker/unapply', { method: 'POST', body: JSON.stringify({ key: entry.key }) });
   } catch (err) {
     alert(err.message);
   }
@@ -1638,13 +1669,13 @@ function onFilterChange() {
   $('f-dir').textContent = sortDir === 'asc' ? '↑' : '↓';
   try {
     const saved = Object.fromEntries(FILTER_IDS.map((id) => [id, $(id).value]));
-    localStorage.setItem(TRACKER_KEY, JSON.stringify({ ...saved, dir: sortDir }));
+    localStorage.setItem(filterKey(), JSON.stringify({ ...saved, dir: sortDir }));
   } catch {}
   renderTracker();
 }
 
 async function refreshTracker() {
-  const { items } = await api('/api/tracker');
+  const { items } = await api(isScanned() ? '/api/scanned' : '/api/tracker');
   trackerCtx = { items };
   renderTracker();
   return items.some((x) => Object.values(x.states || {}).some((st) => st && ACTIVE.includes(st.state)));
@@ -1728,7 +1759,10 @@ function renderTracker() {
   $('pg-prev').disabled = page <= 1;
   $('pg-next').disabled = page >= pages;
   $('t-empty').hidden = all.length > 0;
-  $('t-empty').textContent = total ? 'Nothing matches these filters.' : 'Nothing tracked yet. Items show up here once you apply to or evaluate them, or when data/applications.md has rows.';
+  $('t-empty').textContent = total ? 'Nothing matches these filters.'
+    : isScanned() ? 'No scanned jobs waiting. Items found by your runs show up here until you apply.'
+    : 'Nothing tracked yet. Items show up here once you apply to or evaluate them, or when data/applications.md has rows.';
+  const scanned = isScanned(); // no outcome or ⋯ menu: those are for applied jobs
   if (menuState.owner?.startsWith('row:') && !list.some((x) => `row:${x.key}` === menuState.owner)) closeMenu(); // a refresh keeps an open menu for a row still shown
   if (!list.length) { $('t-table').innerHTML = ''; return; }
 
@@ -1740,7 +1774,7 @@ function renderTracker() {
   const qt = words($('f-title').value), qc = words($('f-company').value);
 
   $('t-table').innerHTML = `<thead><tr>${th('title', 'Job title')}${th('company', 'Company')}${th('scanned', 'Scanned')}${
-    actions.map((a) => th(`a:${a.id}`, a.type === 'command' ? a.doneLabel.replace(/\s*✓$/, '') : a.doneLabel)).join('')}${th('outcome', 'Outcome')}<th><span hidden>Menu</span></th></tr></thead><tbody>${
+    actions.map((a) => th(`a:${a.id}`, a.type === 'command' ? a.doneLabel.replace(/\s*✓$/, '') : a.doneLabel)).join('')}${scanned ? '' : `${th('outcome', 'Outcome')}<th><span hidden>Menu</span></th>`}</tr></thead><tbody>${
     list.map((x) => {
       const it = x.item;
       const title = it.url
@@ -1765,9 +1799,9 @@ function renderTracker() {
         <td>${hl(it.company || '', qc) || '<span class="muted">—</span>'}</td>
         <td class="nowrap">${esc(fmtDay(localDay(x.scannedAt))) || '<span class="muted">—</span>'}</td>
         ${cells}
-        ${outCell}
-        <td class="t-menu"><button type="button" class="expand" data-key="${esc(x.key)}" aria-expanded="${open}" title="${open ? 'Hide details' : 'Show details'}">Details <span class="chev">▾</span></button><button type="button" class="dots" data-key="${esc(x.key)}" aria-haspopup="menu" aria-expanded="${menuState.owner === `row:${x.key}`}" title="More" aria-label="More options">⋯</button></td>
-      </tr>${open ? `<tr class="detail-row"><td colspan="${cols}">${timelineHtml(x)}</td></tr>` : ''}`;
+        ${scanned ? '' : `${outCell}
+        <td class="t-menu"><button type="button" class="expand" data-key="${esc(x.key)}" aria-expanded="${open}" title="${open ? 'Hide details' : 'Show details'}">Details <span class="chev">▾</span></button><button type="button" class="dots" data-key="${esc(x.key)}" aria-haspopup="menu" aria-expanded="${menuState.owner === `row:${x.key}`}" title="More" aria-label="More options">⋯</button></td>`}
+      </tr>${open && !scanned ?`<tr class="detail-row"><td colspan="${cols}">${timelineHtml(x)}</td></tr>` : ''}`;
     }).join('')}</tbody>`;
 }
 
@@ -2470,7 +2504,7 @@ let lastHash = location.hash;
 
 function highlightTab() {
   const group = location.hash.match(/^#\/edit\/([\w-]+)/)?.[1];
-  const tabs = { '#/tracker': 'tab-tracker', '#/account': 'tab-account', '#/browsers': 'tab-browsers' };
+  const tabs = { '#/scanned': 'tab-scanned', '#/tracker': 'tab-tracker', '#/account': 'tab-account', '#/browsers': 'tab-browsers' };
   const current = group ? null : tabs[location.hash] || 'tab-runs';
   $('tabs').querySelectorAll('a').forEach((a) => a.classList.toggle('on', group ? a.dataset.group === group : a.id === current));
 }
@@ -2490,7 +2524,9 @@ async function route() {
   if (/^#\/rules/.test(location.hash)) { location.replace('#/edit/rules'); return; } // old links
   const edit = location.hash.match(/^#\/edit\/([\w-]+)(?:\/(\d+))?$/);
   const historyPage = location.hash === '#/history';
-  const tracker = location.hash === '#/tracker';
+  const tracker = location.hash === '#/tracker' || location.hash === '#/scanned';
+  const mode = location.hash === '#/scanned' ? 'scanned' : 'tracker';
+  if (tracker && mode !== trackerMode) setTrackerMode(mode);
   const browsers = location.hash === '#/browsers';
   $('browsers-view').hidden = !browsers;
   $('list-view').hidden = Boolean(run || edit || tracker || browsers);

@@ -12,7 +12,7 @@ import {
 import { editableFiles, fileGroups, fileInfo, readEditable, saveEditable, readVersion } from './lib/files.mjs';
 import {
   itemActions, publicActions, itemKey, cleanItem, fillTemplate, readStore, updateItemState, runCommandAction,
-  OUTCOMES, setItemOutcome, changeRevisions, mergeKeysInto,
+  OUTCOMES, setItemOutcome, changeRevisions, mergeKeysInto, clearItemState,
 } from './lib/items.mjs';
 import {
   hasUsers, findUser, adminUser, listUsers, createUser, updateUser, verifyPassword,
@@ -117,6 +117,12 @@ const server = createServer(async (req, res) => {
     }
     if (req.method === 'GET' && path === '/api/tracker') {
       return json(res, 200, { active: activeRunId(user), items: trackedItems(ucfg, user) });
+    }
+    if (req.method === 'GET' && path === '/api/scanned') {
+      return json(res, 200, { active: activeRunId(user), items: scannedItems(ucfg, user) });
+    }
+    if (req.method === 'POST' && path === '/api/tracker/unapply') {
+      return await unapply(req, res, ucfg, user);
     }
     if (req.method === 'GET' && path === '/api/tracker/report') {
       const markdown = readReport(ucfg, url.searchParams.get('name'));
@@ -433,12 +439,9 @@ function runItems(dir) {
 // with the date the item was first seen in a run or in scan-history.tsv.
 const TEXT_LIMIT = 4000;
 
-// Personal: only the user's own runs and files, also for the admin.
-function trackedItems(ucfg, user) {
-  const store = readStore(ucfg);
+// Every item in the user's own runs (also for the admin), keyed by item key, first run wins.
+function seenItems(user) {
   const admin = adminName();
-  const actions = itemActions(cfg);
-  const pasteAction = actions.find((a) => a.type === 'job'); // pasted evaluations show in this column
   const ids = readdirSync(cfg.runsDir).filter((name) => RUN_ID_RE.test(name)).sort(); // oldest first
   const firstSeen = new Map(); // item key -> { item, runId, index, at, trigger } (every item in any run)
   const seenByPair = new Map(); // company|title -> item key
@@ -461,7 +464,14 @@ function trackedItems(ucfg, user) {
       }
     });
   }
+  return { firstSeen, seenByPair, pastes };
+}
 
+// Personal: only the user's own runs and files, also for the admin.
+function trackedItems(ucfg, user, { firstSeen, seenByPair, pastes } = seenItems(user)) {
+  const store = readStore(ucfg);
+  const actions = itemActions(cfg);
+  const pasteAction = actions.find((a) => a.type === 'job'); // pasted evaluations show in this column
   const out = [];
   const keys = new Set();
   for (const [key, saved] of Object.entries(store)) {
@@ -559,6 +569,51 @@ function mergeApplications(ucfg, out, keys, store, actions, firstSeen, seenByPai
     const report = r.report ? readReport(ucfg, r.report)?.slice(0, TEXT_LIMIT) : '';
     entry.text = [entry.text, r.notes, report].filter(Boolean).join('\n');
   }
+}
+
+// Scan history: every item found in the user's runs that is not applied yet (the tracker's
+// command action, e.g. Applied), one row per job. Applying one moves it to the tracker.
+function scannedItems(ucfg, user) {
+  const seen = seenItems(user);
+  const store = readStore(ucfg);
+  const actions = itemActions(cfg);
+  const cmd = actions.find((a) => a.type === 'command');
+  const applied = new Set(); // item keys and company|title of applied jobs
+  for (const e of cmd ? trackedItems(ucfg, user, seen) : []) {
+    if (e.states[cmd.id]?.state !== 'done') continue;
+    for (const k of [e.key, ...(e.aliases || [])]) applied.add(k);
+    applied.add(pairKey(e.item.company, e.item.title));
+  }
+  const out = [];
+  for (const [key, src] of seen.firstSeen) {
+    const pk = pairKey(src.item.company, src.item.title);
+    if (applied.has(key) || (!pk.startsWith('|') && !pk.endsWith('|') && applied.has(pk))) continue;
+    const saved = store[key] || {};
+    const states = {};
+    for (const a of actions) {
+      const s = saved[a.id];
+      if (a.type === 'job') states[a.id] = s?.runId && existsSync(runDir(cfg, s.runId)) ? jobState(s.runId) : null;
+      else states[a.id] = s ? { state: s.state, at: s.at, date: s.date, note: s.note } : null; // e.g. a failed try
+    }
+    out.push(trackerEntry(key, src, states));
+  }
+  mergeSamePosting(out, actions);
+  return out;
+}
+
+// Undo the tracker's command action (e.g. Applied) on a row, so it goes back to Scan history.
+// The command's own side effects (a script that wrote somewhere) are not undone.
+async function unapply(req, res, ucfg, user) {
+  const body = await readBody(req);
+  const key = String(body.key ?? '');
+  const cmd = itemActions(cfg).find((a) => a.type === 'command');
+  const entry = cmd && trackedItems(ucfg, user).find((x) => x.key === key);
+  if (!entry?.states[cmd.id]) return json(res, 404, { error: 'item is not marked as applied' });
+  if (entry.career && APPLIED_STATES.has(entry.career.status)) {
+    return json(res, 409, { error: `applications.md #${entry.career.num} says “${entry.career.statusLabel}”: change its Status there.` });
+  }
+  clearItemState(ucfg, [key, ...(entry.aliases || [])], cmd.id);
+  json(res, 200, { ok: true });
 }
 
 // Mark a tracked item ghosted/rejected (or clear it). Only keys the tracker lists are accepted.
