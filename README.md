@@ -206,6 +206,8 @@ It also reads a career-ops-style tracker in `projectDir` (read-only; the runner 
 
 The **Scan history** tab lists every item found in your runs that is not applied yet (one row per job, even when it was posted on several platforms), with the same filters and sort as the Tracker (remembered separately). Press **Applied** on a row and it moves to the Tracker. Rows that are only in `data/scan-history.tsv` are not listed, because they have no run to act from.
 
+**Possible duplicates** (a tab next to *Jobs*, shown when there are any) pairs rows whose company and job title are both at least 70% alike but not the same, e.g. a company that renamed itself between two scans. Each pair is shown side by side, older scan on the left. **Merge…** lets you pick which company, title and description to keep; both rows then show only those and fold into one job. **Not the same job** hides the pair for good. Stored in `runs/items.json` as `_edit` and `_distinct`.
+
 ## Presets
 
 The request chips under **New job** are edited in the UI. Each chip has a **⋯** menu (*Update*, *Insert new after*, *Delete*), and **+ Preset** adds one at the end. A preset has two fields:

@@ -12,7 +12,7 @@ import {
 import { editableFiles, fileGroups, fileInfo, readEditable, saveEditable, readVersion } from './lib/files.mjs';
 import {
   itemActions, publicActions, itemKey, cleanItem, fillTemplate, readStore, updateItemState, runCommandAction,
-  OUTCOMES, setItemOutcome, changeRevisions, mergeKeysInto, clearItemState,
+  OUTCOMES, setItemOutcome, changeRevisions, mergeKeysInto, clearItemState, setItemEdit, markDistinct,
 } from './lib/items.mjs';
 import {
   hasUsers, findUser, adminUser, listUsers, createUser, updateUser, verifyPassword,
@@ -20,7 +20,7 @@ import {
 } from './lib/users.mjs';
 import { readPresets, changePresets } from './lib/presets.mjs';
 import { readApplications, readScanHistory, readReport, pairKey, APPLIED_STATES } from './lib/career.mjs';
-import { mergeSamePosting } from './lib/tracker-merge.mjs';
+import { mergeSamePosting, similarPairs } from './lib/tracker-merge.mjs';
 import {
   readBrowsers, saveProfile, deleteProfile, setDefaultProfile, changeBrowsers, detectBrowsers, checkProfile,
   normalizeProfile, resolveUserAgent, browserInfo, mcpStatus, testProfile, LOCATIONS, SCREENS, hostTimezone,
@@ -119,7 +119,11 @@ const server = createServer(async (req, res) => {
       return json(res, 200, { active: activeRunId(user), items: trackedItems(ucfg, user) });
     }
     if (req.method === 'GET' && path === '/api/scanned') {
-      return json(res, 200, { active: activeRunId(user), items: scannedItems(ucfg, user) });
+      const items = scannedItems(ucfg, user);
+      return json(res, 200, { active: activeRunId(user), items, similar: similarScanned(ucfg, items) });
+    }
+    if (req.method === 'POST' && path === '/api/scanned/merge') {
+      return await mergeScanned(req, res, ucfg, user);
     }
     if (req.method === 'POST' && path === '/api/tracker/unapply') {
       return await unapply(req, res, ucfg, user);
@@ -378,6 +382,7 @@ async function itemAction(req, res, runId, index, actionId) {
   // The item always comes from the run's meta.json on disk, never from the browser.
   const item = cleanItem(raw);
   const key = itemKey(item);
+  Object.assign(item, readStore(ocfg)[key]?._edit); // the name the user chose when merging
   const body = await readBody(req);
   const snapshot = { _item: item, _src: { runId, index } };
 
@@ -440,8 +445,9 @@ function runItems(dir) {
 const TEXT_LIMIT = 4000;
 
 // Every item in the user's own runs (also for the admin), keyed by item key, first run wins.
-function seenItems(user) {
+function seenItems(ucfg, user) {
   const admin = adminName();
+  const store = readStore(ucfg);
   const ids = readdirSync(cfg.runsDir).filter((name) => RUN_ID_RE.test(name)).sort(); // oldest first
   const firstSeen = new Map(); // item key -> { item, runId, index, at, trigger } (every item in any run)
   const seenByPair = new Map(); // company|title -> item key
@@ -458,6 +464,7 @@ function seenItems(user) {
       const item = cleanItem(raw);
       const key = itemKey(item);
       if (!firstSeen.has(key)) {
+        Object.assign(item, store[key]?._edit); // the name the user chose when merging (after the key: keys never change)
         firstSeen.set(key, { item, runId: id, index, at: status.startedAt || status.createdAt || null, trigger: status.trigger });
         const pk = pairKey(item.company, item.title);
         if (!seenByPair.has(pk)) seenByPair.set(pk, key);
@@ -468,7 +475,7 @@ function seenItems(user) {
 }
 
 // Personal: only the user's own runs and files, also for the admin.
-function trackedItems(ucfg, user, { firstSeen, seenByPair, pastes } = seenItems(user)) {
+function trackedItems(ucfg, user, { firstSeen, seenByPair, pastes } = seenItems(ucfg, user)) {
   const store = readStore(ucfg);
   const actions = itemActions(cfg);
   const pasteAction = actions.find((a) => a.type === 'job'); // pasted evaluations show in this column
@@ -476,7 +483,7 @@ function trackedItems(ucfg, user, { firstSeen, seenByPair, pastes } = seenItems(
   const keys = new Set();
   for (const [key, saved] of Object.entries(store)) {
     const seen = firstSeen.get(key);
-    const src = seen || (saved._item ? { item: saved._item, runId: saved._src?.runId ?? null, index: saved._src?.index ?? null, at: null } : null);
+    const src = seen || (saved._item ? { item: { ...saved._item, ...saved._edit }, runId: saved._src?.runId ?? null, index: saved._src?.index ?? null, at: null } : null);
     if (!src) continue;
     const states = {};
     let tracked = false;
@@ -574,7 +581,7 @@ function mergeApplications(ucfg, out, keys, store, actions, firstSeen, seenByPai
 // Scan history: every item found in the user's runs that is not applied yet (the tracker's
 // command action, e.g. Applied), one row per job. Applying one moves it to the tracker.
 function scannedItems(ucfg, user) {
-  const seen = seenItems(user);
+  const seen = seenItems(ucfg, user);
   const store = readStore(ucfg);
   const actions = itemActions(cfg);
   const cmd = actions.find((a) => a.type === 'command');
@@ -599,6 +606,39 @@ function scannedItems(ucfg, user) {
   }
   mergeSamePosting(out, actions);
   return out;
+}
+
+// Possible duplicates in Scan history (a company renamed between scans), minus pairs the user
+// said are different jobs: [{ a, b }] item keys.
+function similarScanned(ucfg, items) {
+  const store = readStore(ucfg);
+  const keysOf = (e) => [e.key, ...(e.aliases || [])];
+  const distinct = (x, y) => keysOf(x).some((k) => keysOf(y).some((o) => store[k]?._distinct?.includes(o)));
+  return similarPairs(items).filter(([x, y]) => !distinct(x, y)).map(([x, y]) => ({ a: x.key, b: y.key }));
+}
+
+// One Scan history pair: merge it ({a, b, pick: {company, title, description}: 'a' | 'b' each})
+// or keep it apart ({a, b, distinct: true}). Merging gives every key of both rows the picked
+// values, so they fold into one row; the values not picked are no longer shown.
+async function mergeScanned(req, res, ucfg, user) {
+  const body = await readBody(req);
+  const items = scannedItems(ucfg, user);
+  const a = items.find((x) => x.key === String(body.a ?? ''));
+  const b = items.find((x) => x.key === String(body.b ?? ''));
+  if (!a || !b || a === b) return json(res, 404, { error: 'item not found in Scan history' });
+  if (body.distinct) {
+    markDistinct(ucfg, a.key, b.key);
+    return json(res, 200, { ok: true });
+  }
+  const edit = {};
+  for (const f of ['company', 'title', 'description']) {
+    const side = body.pick?.[f];
+    if (side !== 'a' && side !== 'b') return json(res, 400, { error: `pick.${f} must be "a" or "b"` });
+    edit[f] = (side === 'a' ? a : b).item[f] || '';
+  }
+  if (!edit.company || !edit.title) return json(res, 400, { error: 'company and title are required' });
+  setItemEdit(ucfg, [a.key, ...(a.aliases || []), b.key, ...(b.aliases || [])], edit);
+  json(res, 200, { ok: true });
 }
 
 // Undo the tracker's command action (e.g. Applied) on a row, so it goes back to Scan history.

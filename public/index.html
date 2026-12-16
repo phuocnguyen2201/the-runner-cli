@@ -186,6 +186,18 @@
   button.dots { vertical-align: middle; }
   .card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
   .card-head h2 { margin: 0; }
+  /* Possible duplicates: two rows side by side, what differs tinted like a split diff */
+  .dup { border: 1px solid var(--border); border-radius: 8px; margin-bottom: 12px; overflow: hidden; }
+  .dup table { width: 100%; border-collapse: collapse; font-size: 14px; table-layout: fixed; }
+  .dup th, .dup td { padding: 6px 10px; border-top: 1px solid var(--border); vertical-align: top; text-align: left; overflow-wrap: anywhere; }
+  .dup thead th { border-top: 0; background: var(--surface-2); color: var(--muted); font-weight: 600; }
+  .dup th[scope=row] { width: 96px; color: var(--muted); font-weight: 600; }
+  .dup td.del { background: color-mix(in srgb, var(--err) 12%, transparent); }
+  .dup td.add { background: color-mix(in srgb, var(--ok) 12%, transparent); }
+  .dup .dup-foot { display: flex; gap: 8px; justify-content: flex-end; padding: 8px 10px; border-top: 1px solid var(--border); }
+  #merge-fields fieldset { border: 1px solid var(--border); border-radius: 8px; margin: 10px 0 0; padding: 6px 10px 8px; }
+  #merge-fields legend { font-size: 13px; color: var(--muted); padding: 0 4px; }
+  #merge-fields label { display: flex; gap: 8px; align-items: flex-start; color: var(--text); font-size: 14px; margin: 4px 0; cursor: pointer; overflow-wrap: anywhere; }
   .pager { justify-content: center; gap: 12px; }
   button.refresh { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
   button.refresh .ic { display: inline-block; font-size: 15px; line-height: 1; }
@@ -387,8 +399,10 @@
     <div class="card">
       <div class="card-head">
         <h2 id="t-heading">Tracked</h2>
+        <div class="seg" id="dup-tabs" role="tablist" style="margin-left:auto" hidden><button type="button" role="tab" data-dup="0" class="on" aria-selected="true">Jobs</button><button type="button" role="tab" data-dup="1" aria-selected="false" id="dup-tab">Possible duplicates</button></div>
         <button type="button" class="ghost refresh" id="refresh" title="Reload the latest data"><span class="ic" aria-hidden="true">↻</span> Refresh</button>
       </div>
+      <div id="t-list">
       <div class="table-wrap"><table class="tracker" id="t-table"></table></div>
       <div class="empty" id="t-empty" hidden></div>
       <div class="row pager" id="t-pager" hidden>
@@ -396,6 +410,8 @@
         <span class="muted" id="pg-info" style="font-size:14px"></span>
         <button class="ghost" type="button" id="pg-next">Next ›</button>
       </div>
+      </div>
+      <div id="dup-list" hidden></div>
     </div>
   </section>
   <section id="browsers-view" hidden>
@@ -545,6 +561,20 @@
     <div class="dlg-foot">
       <button class="ghost" value="cancel" formnovalidate>Cancel</button>
       <button class="primary" style="margin:0" value="save" id="note-save">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="merge-dialog">
+  <form method="dialog">
+    <div class="dlg-head"><h3>Merge into one job</h3><button class="x" value="cancel" aria-label="Close">×</button></div>
+    <div class="dlg-body">
+      <div class="muted" style="font-size:14px">Pick what the merged job shows. What you don't pick is removed from both rows.</div>
+      <div id="merge-fields"></div>
+    </div>
+    <div class="dlg-foot">
+      <button class="ghost" value="cancel" formnovalidate>Cancel</button>
+      <button class="primary" style="margin:0" value="save">Merge</button>
     </div>
   </form>
 </dialog>
@@ -1343,6 +1373,7 @@ let trackerCtx = { items: [] };
 let sortDir = 'desc';
 // The tracker view also shows Scan history (#/scanned): scanned items not applied yet, own saved filters.
 let trackerMode = 'tracker';
+let showDups = false; // Scan history: the Possible duplicates tab is open
 const isScanned = () => trackerMode === 'scanned';
 const filterKey = () => (isScanned() ? 'scanned-filters' : TRACKER_KEY);
 
@@ -1437,6 +1468,7 @@ function setupTracker() {
 function setTrackerMode(mode) {
   trackerMode = mode;
   trackerCtx = { items: [] };
+  showDups = false;
   page = 1;
   for (const id of FILTER_IDS) $(id).value = '';
   $('f-size').value = '10';
@@ -1610,6 +1642,97 @@ function postedOnHtml(x) {
   return `also on ${others.map((src) => `<a href="${esc(src.url)}" target="_blank" rel="noopener noreferrer" style="font-size:12px">${esc(src.host || src.url)}</a>`).join(', ')}`;
 }
 
+// ── Possible duplicates (Scan history) ──
+// Pairs the server found alike (company and title both ≥ 70%), e.g. a company renamed between scans.
+function dupPairs() {
+  const byKey = new Map(trackerCtx.items.map((x) => [x.key, x]));
+  return (trackerCtx.similar || []).map((p) => [byKey.get(p.a), byKey.get(p.b)]).filter(([a, b]) => a && b);
+}
+
+function renderDups() {
+  const pairs = isScanned() ? dupPairs() : [];
+  if (showDups && !isScanned()) showDups = false;
+  $('dup-tabs').hidden = !isScanned() || (!pairs.length && !showDups);
+  $('dup-tab').textContent = `Possible duplicates (${pairs.length})`;
+  $('dup-tabs').querySelectorAll('button').forEach((b) => {
+    const on = b.dataset.dup === (showDups ? '1' : '0');
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-selected', on);
+  });
+  $('t-list').hidden = showDups;
+  $('dup-list').hidden = !showDups;
+  if (!showDups) return;
+  if (!pairs.length) { $('dup-list').innerHTML = '<div class="empty">No possible duplicates left.</div>'; return; }
+  const link = (x) => x.item.url ? `<a href="${esc(x.item.url)}" target="_blank" rel="noopener noreferrer">${esc(hostOf(x.item.url))}</a>` : '<span class="muted">—</span>';
+  const row = (label, a, b, html = esc) => {
+    const same = a === b;
+    return `<tr><th scope="row">${esc(label)}</th><td class="${same ? '' : 'del'}">${a ? html(a) : '<span class="muted">—</span>'}</td><td class="${same ? '' : 'add'}">${b ? html(b) : '<span class="muted">—</span>'}</td></tr>`;
+  };
+  $('dup-list').innerHTML = pairs.map(orderPair).map(([a, b], i) => `<div class="dup">
+    <table>
+      <thead><tr><th scope="col"><span hidden>Field</span></th><th scope="col">− Older</th><th scope="col">+ Newer</th></tr></thead>
+      <tbody>
+        ${row('Company', a.item.company, b.item.company)}
+        ${row('Job title', a.item.title, b.item.title)}
+        ${row('Description', a.item.description, b.item.description)}
+        ${row('Location', a.item.location, b.item.location)}
+        ${row('Scanned', fmtDay(localDay(a.scannedAt)), fmtDay(localDay(b.scannedAt)))}
+        <tr><th scope="row">Posting</th><td>${link(a)}</td><td>${link(b)}</td></tr>
+      </tbody>
+    </table>
+    <div class="dup-foot">
+      <button type="button" class="ghost" data-distinct="${i}">Not the same job</button>
+      <button type="button" class="act" data-merge="${i}">Merge…</button>
+    </div>
+  </div>`).join('');
+}
+
+const hostOf = (url) => { try { return new URL(url).host.replace(/^www\./, ''); } catch { return url; } };
+
+// Older scan on the left, like the "before" side of a diff.
+const orderPair = ([a, b]) => (Date.parse(a.scannedAt || '') || 0) <= (Date.parse(b.scannedAt || '') || 0) ? [a, b] : [b, a];
+
+async function postDup(body) {
+  try {
+    await api('/api/scanned/merge', { method: 'POST', body: JSON.stringify(body) });
+  } catch (err) {
+    alert(err.message);
+  }
+  route();
+}
+
+// Pick the company, title and description to keep (newer side preselected: the current name).
+function openMergeDialog(a, b) {
+  const dlg = $('merge-dialog');
+  const fields = [['company', 'Company'], ['title', 'Job title'], ['description', 'Description']];
+  $('merge-fields').innerHTML = fields.map(([f, label]) => `<fieldset><legend>${esc(label)}</legend>${
+    [['a', a], ['b', b]].map(([side, x]) => `<label><input type="radio" name="m-${f}" value="${side}" ${side === 'b' ? 'checked' : ''}><span>${esc(x.item[f]) || '<span class="muted">(none)</span>'}</span></label>`).join('')
+  }</fieldset>`).join('');
+  dlg.returnValue = '';
+  dlg.onclose = () => {
+    if (dlg.returnValue !== 'save') return;
+    const pick = Object.fromEntries(fields.map(([f]) => [f, dlg.querySelector(`input[name="m-${f}"]:checked`).value]));
+    postDup({ a: a.key, b: b.key, pick });
+  };
+  dlg.showModal();
+}
+
+$('dup-tabs').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-dup]');
+  if (!b) return;
+  showDups = b.dataset.dup === '1';
+  renderTracker();
+});
+$('dup-list').addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-merge], button[data-distinct]');
+  if (!btn) return;
+  const pair = dupPairs()[Number(btn.dataset.merge ?? btn.dataset.distinct)];
+  if (!pair) return;
+  const [a, b] = orderPair(pair);
+  if (btn.dataset.merge != null) return openMergeDialog(a, b);
+  if (confirm(`Keep “${a.item.title}” at ${a.item.company} and “${b.item.title}” at ${b.item.company} as two jobs?`)) postDup({ a: a.key, b: b.key, distinct: true });
+});
+
 // Accordion body: the item's history as five steps.
 function timelineHtml(x) {
   const actions = appCfg.itemActions || [];
@@ -1675,8 +1798,8 @@ function onFilterChange() {
 }
 
 async function refreshTracker() {
-  const { items } = await api(isScanned() ? '/api/scanned' : '/api/tracker');
-  trackerCtx = { items };
+  const { items, similar } = await api(isScanned() ? '/api/scanned' : '/api/tracker');
+  trackerCtx = { items, similar: similar || [] };
   renderTracker();
   return items.some((x) => Object.values(x.states || {}).some((st) => st && ACTIVE.includes(st.state)));
 }
@@ -1763,6 +1886,7 @@ function renderTracker() {
     : isScanned() ? 'No scanned jobs waiting. Items found by your runs show up here until you apply.'
     : 'Nothing tracked yet. Items show up here once you apply to or evaluate them, or when data/applications.md has rows.';
   const scanned = isScanned(); // no outcome or ⋯ menu: those are for applied jobs
+  renderDups();
   if (menuState.owner?.startsWith('row:') && !list.some((x) => `row:${x.key}` === menuState.owner)) closeMenu(); // a refresh keeps an open menu for a row still shown
   if (!list.length) { $('t-table').innerHTML = ''; return; }
 

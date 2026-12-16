@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { mergeSamePosting } from '../lib/tracker-merge.mjs';
-import { mergeKeysInto, readStore } from '../lib/items.mjs';
+import { mergeSamePosting, similarPairs, similarity } from '../lib/tracker-merge.mjs';
+import { mergeKeysInto, readStore, setItemEdit, markDistinct } from '../lib/items.mjs';
 import { writeJsonAtomic } from '../lib/config.mjs';
 import { pairKey } from '../lib/career.mjs';
 
@@ -93,6 +93,36 @@ test('mergeKeysInto moves outcome and revisions onto the main key', () => {
     assert.equal(store.alias._status, undefined);
     assert.equal(store.alias._revisions, undefined);
     assert.equal(store.alias.analyze.runId, 'r1', 'action states stay where they are');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a renamed company with the same job is suggested as a pair, other jobs are not', () => {
+  assert.equal(similarity('Smartly', 'Smartly.io'), 0.7);
+  const out = [
+    entry('a', { title: 'Frontend Developer', company: 'Smartly' }),
+    entry('b', { title: 'Frontend Developer', company: 'Smartly.io' }),
+    entry('c', { title: 'Data Engineer', company: 'Smartly.io' }),
+    entry('d', { title: 'Frontend Developer', company: 'Wolt' }),
+    entry('e', { title: 'Frontend Developer' }), // no company: never paired
+  ];
+  assert.deepEqual(similarPairs(out).map(([x, y]) => [x.key, y.key]), [['a', 'b']]);
+});
+
+test('setItemEdit and markDistinct keep what was there', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'merge-'));
+  try {
+    const cfg = { runsDir: dir };
+    writeJsonAtomic(join(dir, 'items.json'), { a: { applied: { state: 'done' } } });
+    setItemEdit(cfg, ['a', 'b'], { company: 'Smartly.io', title: 'Dev', description: '' });
+    markDistinct(cfg, 'a', 'c');
+    markDistinct(cfg, 'a', 'c');
+    const store = readStore(cfg);
+    assert.equal(store.a.applied.state, 'done');
+    assert.equal(store.b._edit.company, 'Smartly.io');
+    assert.deepEqual(store.a._distinct, ['c']);
+    assert.deepEqual(store.c._distinct, ['a']);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
